@@ -1,0 +1,35 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "dev:h5",
+      "type": "npm",
+      "script": "dev:h5",
+      "isBackground": true,
+      "problemMatcher": [],
+      "group": {
+        "kind": "build",
+        "isDefault": true
+      }
+    },
+    {
+      "label": "test",
+      "type": "npm",
+      "script": "test",
+      "problemMatcher": [],
+      "group": "test"
+    },
+    {
+      "label": "type-check",
+      "type": "npm",
+      "script": "type-check",
+      "problemMatcher": []
+    },
+    {
+      "label": "build:h5 (PWA)",
+      "type": "npm",
+      "script": "build:h5",
+      "problemMatcher": []
+    }
+  ]
+}
