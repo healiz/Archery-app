@@ -55,20 +55,19 @@ onShow(() => {
 })
 
 // ---------------------------------------------------------------------------
-// 日常训练量：只汇总计数器里手动保存的记录（箭数 / 组数），与环数统计完全分开
+// 日常训练量：只汇总计数器以「组」为基数手动保存的记录（组数 + 箭支数），与环数统计完全分开
 // ---------------------------------------------------------------------------
 const counterSummary = computed(() => summarizeCounterRecords(counterStore.records))
 const volumeRecords = computed(() =>
   counterStore.records.map((record) => {
-    const volume = computeCounterVolume(record.count, record.arrowsPerEnd)
+    const volume = computeCounterVolume(record.groups, record.arrowsPerEnd)
     return {
       id: record.id,
       name: record.name,
-      count: record.count,
-      groupsText:
-        volume.remainderArrows > 0
-          ? `${volume.fullEnds} 组 + ${volume.remainderArrows} 箭`
-          : `${volume.fullEnds} 组`,
+      groups: volume.groups,
+      arrows: volume.arrows,
+      arrowsPerEnd: volume.arrowsPerEnd,
+      groupsText: `${volume.groups} 组`,
       arrowsText: `${volume.arrows} 箭`,
       metaText: `每组 ${volume.arrowsPerEnd} 箭`,
       timeText: record.savedAt ? formatMonthDayTime(record.savedAt) : '—',
@@ -543,7 +542,7 @@ function handleTrendTap(sessionId: string) {
           <view class="stats-empty-target target-face"></view>
           <text class="stats-empty-title serif">还没有训练量记录</text>
           <text class="stats-empty-desc">
-            计数器只记日常训练的箭数与组数，不计环数。练完一轮后在计数器里点「手动保存」，这里就会汇总为训练量。
+            计数器以「组」为基数，只记日常训练的组数与箭支数，不计环数。练完一轮后在计数器里点「手动保存」，这里就会汇总为训练量。
           </text>
           <view class="stats-empty-rules">
             <view class="stats-empty-rule">
@@ -553,7 +552,7 @@ function handleTrendTap(sessionId: string) {
             <view class="rule-line"></view>
             <view class="stats-empty-rule">
               <text class="rule-no num">02</text>
-              <text class="rule-text">点 +1 计数</text>
+              <text class="rule-text">点 +1 记 1 组</text>
             </view>
             <view class="rule-line"></view>
             <view class="stats-empty-rule">
@@ -571,22 +570,19 @@ function handleTrendTap(sessionId: string) {
           <view class="volume-hero rise-in">
             <text class="volume-hero-label">累计训练量</text>
             <view class="volume-hero-row">
-              <text class="volume-total num">{{ counterSummary.totalArrows }}</text>
-              <text class="volume-total-unit">箭</text>
+              <view class="volume-hero-stat">
+                <text class="volume-total num volume-groups">{{ counterSummary.totalGroups }}</text>
+                <text class="volume-total-unit">组</text>
+              </view>
+              <text class="volume-hero-sep">·</text>
+              <view class="volume-hero-stat">
+                <text class="volume-total num volume-total-arrows">{{ counterSummary.totalArrows }}</text>
+                <text class="volume-total-unit">箭</text>
+              </view>
             </view>
-            <view class="volume-hero-grid">
-              <view class="volume-hero-item">
-                <text class="volume-hero-value num volume-full-ends">{{ counterSummary.totalFullEnds }}</text>
-                <text class="volume-hero-key">完整组数</text>
-              </view>
-              <view class="volume-hero-item">
-                <text class="volume-hero-value num volume-remainder">{{ counterSummary.totalRemainderArrows }}</text>
-                <text class="volume-hero-key">不足一组（箭）</text>
-              </view>
-              <view class="volume-hero-item">
-                <text class="volume-hero-value num volume-count">{{ counterSummary.recordCount }}</text>
-                <text class="volume-hero-key">已保存轮次</text>
-              </view>
+            <view class="volume-hero-meta">
+              <text>已保存 {{ counterSummary.recordCount }} 轮</text>
+              <text>各组按保存时的每组箭数换算</text>
             </view>
             <text class="volume-hero-note">
               不含当前未保存计数 · 不计环数，不影响平均箭值与 10+ 命中率
@@ -603,7 +599,7 @@ function handleTrendTap(sessionId: string) {
                 <view class="volume-row-main">
                   <text class="volume-row-name">{{ item.name }}</text>
                   <text class="volume-row-meta">
-                    {{ item.metaText }} · 保存时已记 {{ item.count }} 箭 · {{ item.timeText }}
+                    {{ item.metaText }} · 保存时 {{ item.groups }} 组 · {{ item.timeText }}
                   </text>
                 </view>
                 <view class="volume-row-side">
@@ -719,13 +715,21 @@ function handleTrendTap(sessionId: string) {
 .volume-hero-row {
   display: flex;
   align-items: baseline;
-  gap: 6px;
-  margin-top: 2px;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  margin-top: 4px;
+}
+
+.volume-hero-stat {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  min-width: 0;
 }
 
 .volume-total {
   color: var(--hero-ink);
-  font-size: 48px;
+  font-size: clamp(32px, 11vw, 44px);
   font-weight: 700;
   line-height: 1.05;
 }
@@ -735,35 +739,21 @@ function handleTrendTap(sessionId: string) {
   font-size: 12px;
 }
 
-.volume-hero-grid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 8px;
-  margin-top: 12px;
+.volume-hero-sep {
+  color: var(--hero-muted);
+  font-size: 16px;
+  line-height: 1;
 }
 
-.volume-hero-item {
+.volume-hero-meta {
   display: flex;
-  flex-direction: column;
-  gap: 3px;
-  min-width: 0;
-  padding: 9px 10px;
-  border-radius: 14px;
-  background-color: rgba(255, 255, 255, 0.08);
-}
-
-.volume-hero-value {
-  color: var(--hero-ink);
-  font-size: 20px;
-  font-weight: 700;
-  line-height: 1.1;
-}
-
-.volume-hero-key {
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 10px;
+  margin-top: 10px;
   color: var(--hero-muted);
   font-size: 10px;
-  line-height: 1.3;
-  white-space: nowrap;
+  line-height: 1.45;
 }
 
 .volume-hero-note {

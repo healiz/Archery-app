@@ -55,7 +55,10 @@ onShow(() => {
 })
 
 const counterDesc = computed(() => {
-  if (counterStore.count > 0) return `本次已计 ${counterStore.count} 箭 · 点此继续`
+  if (counterStore.groups > 0) {
+    const arrows = counterStore.groups * counterStore.arrowsPerEnd
+    return `本次已计 ${counterStore.groups} 组（${arrows} 箭）· 点此继续`
+  }
   if (counterStore.records.length > 0) {
     return `日常训练量 · 已保存 ${counterStore.records.length} 轮 · 不计环数`
   }

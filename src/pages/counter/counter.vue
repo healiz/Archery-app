@@ -24,7 +24,8 @@ const showResetConfirm = ref(false)
 const showDeleteConfirm = ref(false)
 const pendingDeleteId = ref('')
 const pendingDeleteName = ref('')
-const pendingDeleteCount = ref(0)
+const pendingDeleteGroups = ref(0)
+const pendingDeleteArrows = ref(0)
 let nameSynced = false
 
 onShow(() => {
@@ -38,23 +39,19 @@ onShow(() => {
 
 const displayName = computed(() => nameInput.value.trim() || counterStore.name)
 
-const volume = computed(() => computeCounterVolume(counterStore.count, counterStore.arrowsPerEnd))
-const volumeGroupsText = computed(() =>
-  volume.value.remainderArrows > 0
-    ? `${volume.value.fullEnds} 组 + ${volume.value.remainderArrows} 箭`
-    : `${volume.value.fullEnds} 组`,
-)
+// 计数以「组」为基数：每次 +1 记 1 组，箭支数 = 组数 × 每组箭数。
+const volume = computed(() => computeCounterVolume(counterStore.groups, counterStore.arrowsPerEnd))
 const volumeDetailText = computed(() => {
   const current = volume.value
-  if (current.arrows <= 0) return `每组 ${current.arrowsPerEnd} 箭 · 还没有开始计数`
-  return `共 ${current.arrows} 箭 · 每组 ${current.arrowsPerEnd} 箭 · 不计环数`
+  if (current.groups <= 0) return `每组 ${current.arrowsPerEnd} 箭 · 还没有开始计数`
+  return `每组 ${current.arrowsPerEnd} 箭 · 共 ${current.arrows} 箭 · 不计环数`
 })
 
 const stateText = computed(() => {
-  if (counterStore.count <= 0) {
+  if (counterStore.groups <= 0) {
     return counterStore.updatedAt
       ? `已清零 · ${formatTimeHM(counterStore.updatedAt)} 更新`
-      : '还没有开始计数，点下方大按钮 +1 开始'
+      : '还没有开始计数，点下方 +1 记 1 组'
   }
   if (!counterStore.updatedAt) return '已自动保存'
   const time = formatTimeHM(counterStore.updatedAt)
@@ -63,25 +60,17 @@ const stateText = computed(() => {
 
 const resetMessage = computed(() => {
   const current = volume.value
-  const detail =
-    current.arrows > 0
-      ? `（${current.remainderArrows > 0 ? `${current.fullEnds} 组 + ${current.remainderArrows} 箭` : `${current.fullEnds} 组`}，共 ${current.arrows} 箭）`
-      : ''
-  return `当前已计 ${counterStore.count} 箭${detail}，清零后将从 0 重新开始，且无法恢复。`
+  return `当前已计 ${current.groups} 组（共 ${current.arrows} 箭，每组 ${current.arrowsPerEnd} 箭），清零后将从 0 重新开始，且无法恢复。`
 })
 
 const deleteMessage = computed(
   () =>
-    `将删除「${pendingDeleteName.value}」共 ${pendingDeleteCount.value} 箭的训练量记录，且无法恢复。已保存的其他记录不受影响。`,
+    `将删除「${pendingDeleteName.value}」${pendingDeleteGroups.value} 组（共 ${pendingDeleteArrows.value} 箭）的训练量记录，且无法恢复。已保存的其他记录不受影响。`,
 )
 
 function recordVolumeText(record: CounterRecord): string {
-  const current = computeCounterVolume(record.count, record.arrowsPerEnd)
-  const groups =
-    current.remainderArrows > 0
-      ? `${current.fullEnds} 组 + ${current.remainderArrows} 箭`
-      : `${current.fullEnds} 组`
-  return `${groups} · 共 ${current.arrows} 箭`
+  const current = computeCounterVolume(record.groups, record.arrowsPerEnd)
+  return `${current.groups} 组 · 共 ${current.arrows} 箭`
 }
 
 function formatRecordTime(savedAt: string): string {
@@ -111,7 +100,7 @@ function increment() {
 }
 
 function decrement() {
-  if (counterStore.count <= 0) return
+  if (counterStore.groups <= 0) return
   counterStore.decrement()
   triggerHaptic(settingsStore.haptics, 6)
 }
@@ -123,7 +112,7 @@ function setArrowsPerEnd(value: number) {
 }
 
 function requestReset() {
-  if (counterStore.count <= 0) return
+  if (counterStore.groups <= 0) return
   showResetConfirm.value = true
 }
 
@@ -134,8 +123,8 @@ function doReset() {
 }
 
 function handleSaveRecord() {
-  if (counterStore.count <= 0) {
-    uni.showToast({ title: '当前计数为 0，无需保存', icon: 'none' })
+  if (counterStore.groups <= 0) {
+    uni.showToast({ title: '当前还没有计组，无需保存', icon: 'none' })
     return
   }
   commitName()
@@ -145,13 +134,14 @@ function handleSaveRecord() {
     return
   }
   triggerHaptic(settingsStore.haptics, 14)
-  uni.showToast({ title: `已保存 ${saved.count} 箭训练量`, icon: 'none' })
+  uni.showToast({ title: `已保存 ${saved.groups} 组（${saved.groups * saved.arrowsPerEnd} 箭）`, icon: 'none' })
 }
 
 function requestRemoveRecord(record: CounterRecord) {
   pendingDeleteId.value = record.id
   pendingDeleteName.value = record.name
-  pendingDeleteCount.value = record.count
+  pendingDeleteGroups.value = record.groups
+  pendingDeleteArrows.value = record.groups * record.arrowsPerEnd
   showDeleteConfirm.value = true
 }
 
@@ -188,7 +178,10 @@ function handleBack() {
 
     <view class="page-shell counter-shell">
       <view class="counter-head rise-in">
-        <text class="counter-eyebrow">HAND TALLY · 手按计数器</text>
+        <view class="counter-head-top">
+          <text class="counter-eyebrow">HAND TALLY · 手按计数器</text>
+          <text class="counter-head-hint">+1 = 1 组</text>
+        </view>
         <input
           class="counter-name-input"
           :value="nameInput"
@@ -200,13 +193,13 @@ function handleBack() {
           @blur="commitName"
           @confirm="commitName"
         />
-        <text class="counter-sub">轻点下方大按钮 +1，误点可用 −1 回退；作为日常训练只记箭数与组数，不统计环数。当前计数自动保存在本机，练完可手动保存为一轮训练量。</text>
+        <text class="counter-sub">点 +1 记 1 组（按每组箭数换算箭支），误点用 −1 回退；只记训练量，不计环数。</text>
       </view>
 
       <view class="counter-config card rise-in rise-in-1">
         <view class="counter-config-head">
           <text class="counter-config-title">每组箭数</text>
-          <text class="counter-config-note">用于换算训练量 · 不计环数</text>
+          <text class="counter-config-note">当前每组 {{ counterStore.arrowsPerEnd }} 箭 · 点 +1 记 1 组</text>
         </view>
         <view class="counter-perend-row">
           <view
@@ -220,25 +213,22 @@ function handleBack() {
             <text class="counter-perend-unit">箭/组</text>
           </view>
         </view>
-        <text class="counter-config-hint">
-          当前每组 {{ counterStore.arrowsPerEnd }} 箭；点按 +1 一次记 1 支箭，手动保存时按当时设置换算组数。
-        </text>
       </view>
 
       <view class="counter-board card rise-in rise-in-1">
         <text class="counter-board-label">{{ displayName }} · 当前计数</text>
         <view class="counter-value-row">
-          <text :key="counterStore.count" class="counter-value num">{{ counterStore.count }}</text>
-          <text class="counter-unit">箭</text>
+          <text :key="counterStore.groups" class="counter-value num">{{ counterStore.groups }}</text>
+          <text class="counter-unit">组</text>
+        </view>
+        <view class="counter-volume">
+          <text class="counter-volume-label">本次训练量</text>
+          <text class="counter-volume-value">{{ volume.groups }} 组 · 共 {{ volume.arrows }} 箭</text>
+          <text class="counter-volume-detail">{{ volumeDetailText }}</text>
         </view>
         <view class="counter-state">
           <text class="counter-state-dot"></text>
           <text class="counter-state-text">{{ stateText }}</text>
-        </view>
-        <view class="counter-volume">
-          <text class="counter-volume-label">本次训练量</text>
-          <text class="counter-volume-value">{{ volumeGroupsText }}</text>
-          <text class="counter-volume-detail">{{ volumeDetailText }}</text>
         </view>
       </view>
 
@@ -246,7 +236,7 @@ function handleBack() {
         <view
           class="counter-plus"
           role="button"
-          aria-label="计数加一"
+          aria-label="计数加一组"
           @tap="increment"
         >
           <view class="counter-ring counter-ring--outer"></view>
@@ -254,24 +244,24 @@ function handleBack() {
           <view class="counter-ring counter-ring--inner"></view>
           <view class="counter-plus-copy">
             <text class="counter-plus-main num">+1</text>
-            <text class="counter-plus-sub">点一下 · 记 1 箭</text>
+            <text class="counter-plus-sub">点一下 · 记 1 组（{{ counterStore.arrowsPerEnd }} 箭）</text>
           </view>
         </view>
 
         <view class="counter-actions">
           <view
             class="counter-action counter-action--minus"
-            :class="{ 'is-disabled': counterStore.count <= 0 }"
+            :class="{ 'is-disabled': counterStore.groups <= 0 }"
             role="button"
-            aria-label="计数减一"
+            aria-label="计数减一组"
             @tap="decrement"
           >
             <text class="counter-action-main num">−1</text>
-            <text class="counter-action-sub">误点回退</text>
+            <text class="counter-action-sub">误点回退 1 组</text>
           </view>
           <view
             class="counter-action counter-action--reset"
-            :class="{ 'is-disabled': counterStore.count <= 0 }"
+            :class="{ 'is-disabled': counterStore.groups <= 0 }"
             role="button"
             aria-label="清零"
             @tap="requestReset"
@@ -283,7 +273,7 @@ function handleBack() {
 
         <view
           class="counter-archive-btn"
-          :class="{ 'is-disabled': counterStore.count <= 0 }"
+          :class="{ 'is-disabled': counterStore.groups <= 0 }"
           role="button"
           aria-label="手动保存当前训练量"
           @tap="handleSaveRecord"
@@ -292,9 +282,9 @@ function handleBack() {
             <text class="counter-archive-main">手动保存</text>
             <text class="counter-archive-sub">
               {{
-                counterStore.count > 0
-                  ? `保存本轮 ${volumeGroupsText}（共 ${volume.arrows} 箭）并清零，开始下一轮`
-                  : '先点 +1 计数，再把本轮存为训练量记录'
+                counterStore.groups > 0
+                  ? `保存本轮 ${volume.groups} 组（共 ${volume.arrows} 箭）并清零，开始下一轮`
+                  : '先点 +1 记组，再把本轮存为训练量记录'
               }}
             </text>
           </view>
@@ -306,7 +296,7 @@ function handleBack() {
         <view class="section-head">
           <text class="section-title">已保存训练量</text>
           <text class="section-sub">
-            {{ counterStore.records.length ? `共 ${counterStore.records.length} 条 · 只计箭数与组数` : '手动保存的记录会出现在这里' }}
+            {{ counterStore.records.length ? `共 ${counterStore.records.length} 条 · 只计组数与箭支数` : '手动保存的记录会出现在这里' }}
           </text>
         </view>
         <view v-if="counterStore.records.length" class="counter-record-list">
@@ -318,7 +308,7 @@ function handleBack() {
               </view>
               <text class="counter-record-volume num">{{ recordVolumeText(record) }}</text>
               <text class="counter-record-meta">
-                每组 {{ record.arrowsPerEnd }} 箭 · 保存时已记 {{ record.count }} 箭 · 不计环数
+                每组 {{ record.arrowsPerEnd }} 箭 · 保存时 {{ record.groups }} 组 · 不计环数
               </text>
             </view>
             <view
@@ -334,13 +324,13 @@ function handleBack() {
         <view v-else class="counter-record-empty card">
           <text class="counter-record-empty-title">还没有手动保存的训练量</text>
           <text class="counter-record-empty-desc">
-            练完一组或一轮后，点「手动保存」会把当前箭数按每组箭数换算成组数并存入记录；这里只统计训练量，不统计环数。
+            练完一轮后，点「手动保存」会把当前组数按每组箭数换算成箭支数存入记录；这里只统计组数与箭支数，不统计环数。
           </text>
         </view>
       </view>
 
       <view class="counter-tip">
-        <text>名称、每组箭数、当前计数与已保存训练量只保存在这台设备 · 刷新或重新打开后自动恢复</text>
+        <text>名称、每组箭数、当前组数与已保存训练量只保存在这台设备 · 刷新或重新打开后自动恢复</text>
       </view>
     </view>
 
@@ -370,7 +360,7 @@ function handleBack() {
 
 <style scoped>
 .counter-shell {
-  padding-top: 16px;
+  padding-top: 10px;
   padding-bottom: calc(36px + env(safe-area-inset-bottom));
 }
 
@@ -395,23 +385,36 @@ function handleBack() {
   flex-direction: column;
 }
 
+.counter-head-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
 .counter-eyebrow {
   color: var(--gold-deep);
-  font-size: 11px;
+  font-size: 10px;
   font-weight: 700;
   letter-spacing: 0.12em;
 }
 
+.counter-head-hint {
+  color: var(--muted);
+  font-size: 10px;
+  white-space: nowrap;
+}
+
 .counter-name-input {
   width: 100%;
-  height: 46px;
-  margin-top: 6px;
+  height: 38px;
+  margin-top: 2px;
   padding: 0 2px;
   border: none;
   border-bottom: 1px dashed var(--line-strong);
   background-color: transparent;
   color: var(--ink);
-  font-size: 24px;
+  font-size: 22px;
   font-weight: 700;
   line-height: 1.3;
   outline: none;
@@ -419,18 +422,18 @@ function handleBack() {
 }
 
 .counter-sub {
-  margin-top: 10px;
+  margin-top: 4px;
   color: var(--muted);
-  font-size: 12px;
-  line-height: 1.65;
+  font-size: 11px;
+  line-height: 1.45;
 }
 
 .counter-config {
   display: flex;
   flex-direction: column;
-  margin-top: 12px;
-  padding: 12px 14px 11px;
-  border-radius: 20px;
+  margin-top: 8px;
+  padding: 8px 12px;
+  border-radius: 18px;
 }
 
 .counter-config-head {
@@ -442,7 +445,7 @@ function handleBack() {
 
 .counter-config-title {
   color: var(--ink);
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 700;
 }
 
@@ -454,9 +457,9 @@ function handleBack() {
 
 .counter-perend-row {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 6px;
-  margin-top: 9px;
+  margin-top: 6px;
 }
 
 .counter-perend-chip {
@@ -466,9 +469,9 @@ function handleBack() {
   justify-content: center;
   gap: 1px;
   min-width: 0;
-  height: 46px;
+  height: 36px;
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: 11px;
   background-color: var(--surface);
   color: var(--ink-2);
   box-sizing: border-box;
@@ -489,7 +492,7 @@ function handleBack() {
 }
 
 .counter-perend-value {
-  font-size: 16px;
+  font-size: 15px;
   font-weight: 700;
   line-height: 1.1;
 }
@@ -501,20 +504,13 @@ function handleBack() {
   white-space: nowrap;
 }
 
-.counter-config-hint {
-  margin-top: 8px;
-  color: var(--muted);
-  font-size: 10px;
-  line-height: 1.5;
-}
-
 .counter-board {
   display: flex;
   flex-direction: column;
   align-items: center;
-  margin-top: 12px;
-  padding: 18px 16px 14px;
-  border-radius: 26px;
+  margin-top: 8px;
+  padding: 10px 14px;
+  border-radius: 22px;
   text-align: center;
 }
 
@@ -522,7 +518,7 @@ function handleBack() {
   max-width: 100%;
   overflow: hidden;
   color: var(--muted);
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 600;
   line-height: 1.4;
   white-space: nowrap;
@@ -540,15 +536,48 @@ function handleBack() {
 
 .counter-value {
   color: var(--ink);
-  font-size: clamp(60px, 21vw, 82px);
+  font-size: clamp(46px, 15vw, 62px);
   font-weight: 700;
-  line-height: 1.08;
+  line-height: 1.05;
   animation: scorePop 0.2s ease both;
 }
 
 .counter-unit {
   color: var(--muted);
+  font-size: 14px;
+}
+
+.counter-volume {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  width: 100%;
+  margin-top: 6px;
+  padding: 6px 10px;
+  border-radius: 12px;
+  background-color: var(--surface-2);
+  box-sizing: border-box;
+}
+
+.counter-volume-label {
+  color: var(--muted);
+  font-size: 10px;
+  letter-spacing: 0.04em;
+}
+
+.counter-volume-value {
+  color: var(--ink);
   font-size: 15px;
+  font-weight: 700;
+  line-height: 1.25;
+}
+
+.counter-volume-detail {
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1.4;
+  text-align: center;
 }
 
 .counter-state {
@@ -556,7 +585,7 @@ function handleBack() {
   align-items: center;
   gap: 6px;
   margin-top: 6px;
-  padding: 5px 11px;
+  padding: 3px 9px;
   border-radius: 999px;
   background-color: var(--surface-2);
 }
@@ -571,45 +600,12 @@ function handleBack() {
 
 .counter-state-text {
   color: var(--muted);
-  font-size: 11px;
-  line-height: 1.4;
-}
-
-.counter-volume {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 3px;
-  width: 100%;
-  margin-top: 11px;
-  padding: 9px 12px;
-  border-radius: 14px;
-  background-color: var(--surface-2);
-  box-sizing: border-box;
-}
-
-.counter-volume-label {
-  color: var(--muted);
-  font-size: 10px;
-  letter-spacing: 0.04em;
-}
-
-.counter-volume-value {
-  color: var(--ink);
-  font-size: 18px;
-  font-weight: 700;
-  line-height: 1.25;
-}
-
-.counter-volume-detail {
-  color: var(--muted);
   font-size: 10px;
   line-height: 1.4;
-  text-align: center;
 }
 
 .counter-stage {
-  margin-top: 14px;
+  margin-top: 10px;
 }
 
 .counter-plus {
@@ -618,12 +614,12 @@ function handleBack() {
   align-items: center;
   justify-content: center;
   width: 100%;
-  height: 232px;
+  height: 168px;
   overflow: hidden;
-  border-radius: 36px;
+  border-radius: 30px;
   background: var(--hero-bg);
   color: var(--hero-ink);
-  box-shadow: 0 20px 44px rgba(9, 28, 22, 0.24);
+  box-shadow: 0 16px 36px rgba(9, 28, 22, 0.22);
   box-sizing: border-box;
   cursor: pointer;
   user-select: none;
@@ -633,7 +629,7 @@ function handleBack() {
 
 .counter-plus:active {
   transform: scale(0.972);
-  box-shadow: 0 12px 28px rgba(9, 28, 22, 0.2);
+  box-shadow: 0 10px 24px rgba(9, 28, 22, 0.2);
 }
 
 .counter-ring {
@@ -646,21 +642,21 @@ function handleBack() {
 }
 
 .counter-ring--outer {
-  width: 330px;
-  height: 330px;
+  width: 300px;
+  height: 300px;
   border: 1px solid var(--hero-line);
 }
 
 .counter-ring--mid {
-  width: 236px;
-  height: 236px;
+  width: 210px;
+  height: 210px;
   border: 1px solid var(--hero-line);
   background-color: rgba(248, 243, 230, 0.04);
 }
 
 .counter-ring--inner {
-  width: 146px;
-  height: 146px;
+  width: 128px;
+  height: 128px;
   border: 1.5px solid rgba(233, 181, 77, 0.42);
   background-color: rgba(233, 181, 77, 0.1);
 }
@@ -671,12 +667,12 @@ function handleBack() {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 4px;
+  gap: 2px;
 }
 
 .counter-plus-main {
   color: var(--gold);
-  font-size: 66px;
+  font-size: 54px;
   font-weight: 800;
   line-height: 1;
   letter-spacing: 0.01em;
@@ -684,16 +680,16 @@ function handleBack() {
 
 .counter-plus-sub {
   color: var(--hero-muted);
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 600;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.04em;
 }
 
 .counter-actions {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
-  margin-top: 12px;
+  gap: 8px;
+  margin-top: 8px;
 }
 
 .counter-action {
@@ -701,10 +697,10 @@ function handleBack() {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 3px;
-  height: 64px;
+  gap: 2px;
+  height: 50px;
   border: 1px solid var(--line);
-  border-radius: 20px;
+  border-radius: 16px;
   background-color: var(--surface);
   box-shadow: var(--shadow-soft);
   box-sizing: border-box;
@@ -724,14 +720,14 @@ function handleBack() {
 }
 
 .counter-action-main {
-  font-size: 19px;
+  font-size: 17px;
   font-weight: 700;
   line-height: 1.1;
 }
 
 .counter-action-sub {
   color: var(--muted);
-  font-size: 11px;
+  font-size: 10px;
   line-height: 1.2;
 }
 
@@ -752,10 +748,10 @@ function handleBack() {
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  margin-top: 12px;
-  padding: 12px 14px;
+  margin-top: 8px;
+  padding: 9px 12px;
   border: 1px solid var(--line);
-  border-radius: 20px;
+  border-radius: 16px;
   background-color: var(--surface);
   box-shadow: var(--shadow-soft);
   cursor: pointer;
@@ -777,13 +773,13 @@ function handleBack() {
   flex: 1;
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 2px;
   min-width: 0;
 }
 
 .counter-archive-main {
   color: var(--brand);
-  font-size: 15px;
+  font-size: 14px;
   font-weight: 700;
   line-height: 1.25;
 }
@@ -802,7 +798,7 @@ function handleBack() {
 }
 
 .counter-history {
-  margin-top: 20px;
+  margin-top: 18px;
 }
 
 .counter-record-list {
@@ -927,19 +923,39 @@ function handleBack() {
 
 @media (max-width: 359px) {
   .counter-name-input {
-    font-size: 21px;
+    font-size: 20px;
+  }
+
+  .counter-sub {
+    font-size: 10px;
   }
 
   .counter-value {
-    font-size: 64px;
+    font-size: 50px;
   }
 
   .counter-plus {
-    height: 210px;
+    height: 148px;
+    border-radius: 26px;
   }
 
   .counter-plus-main {
-    font-size: 58px;
+    font-size: 48px;
+  }
+
+  .counter-ring--outer {
+    width: 260px;
+    height: 260px;
+  }
+
+  .counter-ring--mid {
+    width: 180px;
+    height: 180px;
+  }
+
+  .counter-ring--inner {
+    width: 110px;
+    height: 110px;
   }
 }
 

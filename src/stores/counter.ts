@@ -22,7 +22,7 @@ interface CounterStoreState extends CounterState {
 function takeSnapshot(store: CounterState): CounterState {
   return {
     name: store.name,
-    count: store.count,
+    groups: store.groups,
     updatedAt: store.updatedAt,
     arrowsPerEnd: store.arrowsPerEnd,
     records: store.records.slice(),
@@ -56,7 +56,7 @@ export const useCounterStore = defineStore('counter', {
       }
       const next = normalizeCounter(stored)
       this.name = next.name
-      this.count = next.count
+      this.groups = next.groups
       this.updatedAt = next.updatedAt
       this.arrowsPerEnd = next.arrowsPerEnd
       this.records = next.records
@@ -73,32 +73,34 @@ export const useCounterStore = defineStore('counter', {
       }
     },
 
-    /** 增加（正数）或减少（负数）计数，返回最新计数。 */
+    /** 增加（正数）或减少（负数）组数，返回最新组数。 */
     add(delta: number): number {
       const current = takeSnapshot(this)
       const next = applyCounterDelta(current, delta)
       if (next !== current) {
-        this.count = next.count
+        this.groups = next.groups
         this.updatedAt = next.updatedAt
         this.persist()
       }
-      return this.count
+      return this.groups
     },
 
+    /** 加 1 组。 */
     increment(): number {
       return this.add(1)
     },
 
+    /** 减 1 组（误点回退）。 */
     decrement(): number {
       return this.add(-1)
     },
 
-    /** 清零当前计数（名称、每组箭数与手动保存记录保留）。 */
+    /** 清零当前组数（名称、每组箭数与手动保存记录保留）。 */
     reset() {
       const current = takeSnapshot(this)
       const next = resetCounter(current)
       if (next === current) return
-      this.count = next.count
+      this.groups = next.groups
       this.updatedAt = next.updatedAt
       this.persist()
     },
@@ -118,12 +120,12 @@ export const useCounterStore = defineStore('counter', {
       this.persist()
     },
 
-    /** 手动保存当前计数为训练量记录，并清零当前计数开始下一轮。 */
+    /** 手动保存当前组数为训练量记录，并清零当前计数开始下一轮。 */
     saveRecord(): CounterRecord | null {
       const current = takeSnapshot(this)
       const result = saveCounterRecord(current, { id: createId() })
       if (!result.record) return null
-      this.count = result.state.count
+      this.groups = result.state.groups
       this.updatedAt = result.state.updatedAt
       this.records = result.state.records
       this.persist()

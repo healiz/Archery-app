@@ -395,36 +395,45 @@ await shotFull('01-home-empty-full')
 await page.locator('.tool-card:not(.online-card)').click()
 await page.waitForSelector('.counter-page .counter-plus')
 ok((await txt('.topbar-title')) === '计数器', 'counter page title')
-ok((await txt('.counter-value')) === '0', 'counter starts at 0')
+ok((await txt('.counter-value')) === '0', 'counter starts at 0 groups')
 ok((await page.locator('.counter-page input').first().inputValue()) === '我的计数器', 'counter default name')
 ok((await txt('.counter-state-text')).includes('还没有开始计数'), 'counter empty hint shown')
-ok((await txt('.counter-volume-value')) === '0 组', 'counter empty volume shows 0 ends')
+ok((await txt('.counter-volume-value')) === '0 组 · 共 0 箭', 'counter empty volume shows 0 groups and 0 arrows')
 ok((await txt('.counter-volume-detail')).includes('每组 6 箭'), 'counter defaults to 6 arrows per end')
 const perEndChips = (await texts('.counter-perend-chip')).map((value) => value.replace(/\s+/g, ''))
 ok(
-  JSON.stringify(perEndChips) === JSON.stringify(['3箭/组', '6箭/组', '8箭/组', '10箭/组', '12箭/组']),
-  `counter offers arrows-per-end options (${perEndChips.join(', ')})`,
+  JSON.stringify(perEndChips) === JSON.stringify(['6箭/组', '8箭/组', '10箭/组', '12箭/组']),
+  `counter offers arrows-per-end options without 3 (${perEndChips.join(', ')})`,
 )
 ok((await txt('.counter-perend-chip.is-active')).replace(/\s+/g, '') === '6箭/组', '6 arrows per end active by default')
+const plusBoxInitial = await page.locator('.counter-plus').boundingBox()
+const viewportInitial = page.viewportSize()
+ok(
+  !!plusBoxInitial &&
+    plusBoxInitial.y >= 0 &&
+    plusBoxInitial.y + plusBoxInitial.height <= viewportInitial.height,
+  `counter +1 button visible without scrolling on first screen (${JSON.stringify(plusBoxInitial)} in ${viewportInitial.height}px)`,
+)
 for (let i = 0; i < 3; i += 1) {
   await page.locator('.counter-plus').click()
   await page.waitForTimeout(70)
 }
-ok((await txt('.counter-value')) === '3', 'counter +1 three times = 3')
+ok((await txt('.counter-value')) === '3', 'counter +1 three times = 3 groups')
 ok((await txt('.counter-state-text')).includes('已自动保存'), 'counter autosave state shown')
-ok((await txt('.counter-volume-value')) === '0 组 + 3 箭', '3 arrows at 6 per end shows 0 ends + 3 arrows')
-await page.locator('.counter-perend-chip').filter({ hasText: '3' }).first().click()
+ok((await txt('.counter-volume-value')) === '3 组 · 共 18 箭', '3 groups at 6 per end = 3 groups and 18 arrows')
+await page.locator('.counter-perend-chip').filter({ hasText: '8' }).first().click()
 await page.waitForTimeout(120)
-ok((await txt('.counter-volume-value')) === '1 组', 'switching to 3 arrows per end regroups 3 arrows as 1 end')
+ok((await txt('.counter-volume-value')) === '3 组 · 共 24 箭', 'switching to 8 arrows per end recalculates arrows = 24')
+ok((await txt('.counter-volume-detail')).includes('每组 8 箭 · 共 24 箭'), 'volume detail updates arrows per end')
 const counterInput = page.locator('.counter-page input').first()
 await counterInput.fill('热身组')
 await page.waitForTimeout(150)
 await page.locator('.counter-plus').click()
 await page.waitForTimeout(90)
-ok((await txt('.counter-value')) === '4', 'counter increments after rename')
+ok((await txt('.counter-value')) === '4', 'counter increments groups after rename')
 ok((await txt('.counter-board-label')) === '热身组 · 当前计数', 'counter name updates board label')
-ok((await txt('.counter-volume-value')) === '1 组 + 1 箭', 'volume shows 1 end + 1 arrow at 4 arrows')
-ok((await txt('.counter-volume-detail')).includes('共 4 箭 · 每组 3 箭 · 不计环数'), 'volume detail states no ring scoring')
+ok((await txt('.counter-volume-value')) === '4 组 · 共 32 箭', 'volume shows 4 groups and 32 arrows')
+ok((await txt('.counter-volume-detail')).includes('每组 8 箭 · 共 32 箭 · 不计环数'), 'volume detail states no ring scoring')
 ok((await txt('.counter-record-empty-title')) === '还没有手动保存的训练量', 'counter manual save empty state shown')
 ok((await page.locator('.counter-archive-btn').count()) === 1, 'counter shows manual save button')
 await shot('01b-counter')
@@ -435,34 +444,46 @@ const counterOverflow = await layoutOverflow(
   '.counter-config, .counter-board, .counter-archive-btn, .counter-plus, .counter-action, .counter-record-empty',
 )
 ok(counterOverflow.length === 0, `counter fits 320px viewport (${JSON.stringify(counterOverflow)})`)
+const plusBoxNarrow = await page.locator('.counter-plus').boundingBox()
+ok(
+  !!plusBoxNarrow && plusBoxNarrow.y + plusBoxNarrow.height <= 760,
+  `counter +1 button visible without scrolling at 320px width (${JSON.stringify(plusBoxNarrow)})`,
+)
 await shot('01c-counter-320')
+await page.setViewportSize({ width: 360, height: 640 })
+await page.waitForTimeout(200)
+const plusBoxSmall = await page.locator('.counter-plus').boundingBox()
+ok(
+  !!plusBoxSmall && plusBoxSmall.y + plusBoxSmall.height <= 640,
+  `counter +1 button visible without scrolling on 360x640 (${JSON.stringify(plusBoxSmall)})`,
+)
 await page.setViewportSize({ width: 390, height: 844 })
 await page.waitForTimeout(200)
 
 await page.reload({ waitUntil: 'networkidle' })
 await page.waitForSelector('.counter-page .counter-plus')
-ok((await txt('.counter-value')) === '4', 'counter value persists after reload')
+ok((await txt('.counter-value')) === '4', 'counter groups persist after reload')
 ok((await page.locator('.counter-page input').first().inputValue()) === '热身组', 'counter name persists after reload')
-ok((await txt('.counter-perend-chip.is-active')).replace(/\s+/g, '') === '3箭/组', 'arrows-per-end persists after reload')
-ok((await txt('.counter-volume-value')) === '1 组 + 1 箭', 'volume regroup persists after reload')
+ok((await txt('.counter-perend-chip.is-active')).replace(/\s+/g, '') === '8箭/组', 'arrows-per-end persists after reload')
+ok((await txt('.counter-volume-value')) === '4 组 · 共 32 箭', 'volume persists after reload')
 
 await page.locator('.counter-action--minus').click()
 await page.waitForTimeout(90)
-ok((await txt('.counter-value')) === '3', 'counter -1 decrements to 3')
+ok((await txt('.counter-value')) === '3', 'counter -1 decrements to 3 groups')
 
 await page.locator('.counter-action--reset').click()
 await waitDialog(/清零计数器/)
-ok((await dialogMessage()).includes('当前已计 3 箭'), 'reset confirm shows current count in arrows')
-ok((await dialogMessage()).includes('1 组') && (await dialogMessage()).includes('共 3 箭'), 'reset confirm explains current volume')
+ok((await dialogMessage()).includes('当前已计 3 组'), 'reset confirm shows current groups')
+ok((await dialogMessage()).includes('共 24 箭') && (await dialogMessage()).includes('每组 8 箭'), 'reset confirm explains current volume')
 await dialogButton('不清零')
 await waitDialogClosed()
-ok((await txt('.counter-value')) === '3', 'cancel reset keeps count')
+ok((await txt('.counter-value')) === '3', 'cancel reset keeps groups')
 
 await page.locator('.counter-action--reset').click()
 await waitDialog(/清零计数器/)
 await dialogButton('确认清零')
 await waitDialogClosed()
-ok((await txt('.counter-value')) === '0', 'confirm reset sets count to 0')
+ok((await txt('.counter-value')) === '0', 'confirm reset sets groups to 0')
 ok((await page.locator('.counter-page input').first().inputValue()) === '热身组', 'reset keeps counter name')
 ok((await txt('.counter-state-text')).includes('已清零'), 'reset state text shown')
 ok((await page.locator('.counter-record').count()) === 0, 'manual save list stays empty before saving')
@@ -473,7 +494,10 @@ await page.waitForTimeout(100)
 ok((await txt('.counter-value')) === '2', 'counter can continue after reset')
 await page.locator('.counter-page .topbar-back').click()
 await page.waitForSelector('.home-page')
-ok((await txt('.tool-card:not(.online-card) .tool-desc')) === '本次已计 2 箭 · 点此继续', 'home counter entry reflects saved count in arrows')
+ok(
+  (await txt('.tool-card:not(.online-card) .tool-desc')) === '本次已计 2 组（16 箭）· 点此继续',
+  'home counter entry reflects saved groups and arrows',
+)
 pass('home empty + standalone counter verified')
 
 // ============================================================================
@@ -956,7 +980,7 @@ step('Seeded data: home + full stats + filters')
 // ============================================================================
 await tab('首页')
 await page.waitForSelector('.home-page .overview-grid')
-ok((await txt('.tool-card:not(.online-card) .tool-desc')) === '本次已计 2 箭 · 点此继续', 'counter summary persists across flows')
+ok((await txt('.tool-card:not(.online-card) .tool-desc')) === '本次已计 2 组（16 箭）· 点此继续', 'counter summary persists across flows')
 ok((await overviewValue('训练次数')) === '10', 'overview sessions = 10 after import')
 ok((await overviewValue('累计箭数')) === '180', 'overview arrows = 180 after import')
 ok((await overviewValue('平均箭值')) === '8.47', 'overview average = 8.47 after import')
@@ -1274,7 +1298,7 @@ await tab('首页')
 await page.waitForSelector('.home-page')
 ok((await page.locator('.empty-title').count()) === 1 && (await txt('.empty-title')) === '从第一组开始', 'home empty state after clear')
 ok((await overviewValue('训练次数')) === '0', 'overview reset after clear')
-ok((await txt('.tool-card:not(.online-card) .tool-desc')) === '本次已计 2 箭 · 点此继续', 'standalone counter survives clearing training data')
+ok((await txt('.tool-card:not(.online-card) .tool-desc')) === '本次已计 2 组（16 箭）· 点此继续', 'standalone counter survives clearing training data')
 await tab('统计')
 await page.waitForSelector('.stats-page .stats-empty')
 ok((await txt('.stats-empty-title')) === '还没有可统计的成绩', 'stats empty state after clear')
@@ -1294,42 +1318,40 @@ step('Counter manual save, volume records and training-volume stats')
 // 清空训练数据不会清计数器；先验证计数器当前计数仍在，再手动保存为训练量记录
 await page.locator('.tool-card:not(.online-card)').click()
 await page.waitForSelector('.counter-page .counter-plus')
-ok((await txt('.counter-value')) === '2', 'counter current count survives clearing training data')
-ok((await txt('.counter-perend-chip.is-active')).replace(/\s+/g, '') === '3箭/组', 'counter arrows-per-end survives clearing training data')
-// 切回每组 6 箭：2 + 4 = 6 箭，正好 1 组
+ok((await txt('.counter-value')) === '2', 'counter current groups survive clearing training data')
+ok((await txt('.counter-perend-chip.is-active')).replace(/\s+/g, '') === '8箭/组', 'counter arrows-per-end survives clearing training data')
+// 切回每组 6 箭：组数不变，箭支数按新档位换算
 await page.locator('.counter-perend-chip').filter({ hasText: '6' }).first().click()
 await page.waitForTimeout(120)
-ok((await txt('.counter-volume-value')) === '0 组 + 2 箭', 'existing count recalculated with new arrows-per-end')
-for (let i = 0; i < 4; i += 1) {
-  await page.locator('.counter-plus').click()
-  await page.waitForTimeout(60)
-}
-ok((await txt('.counter-value')) === '6' && (await txt('.counter-volume-value')) === '1 组', '6 arrows at 6 per end shows 1 end')
+ok((await txt('.counter-volume-value')) === '2 组 · 共 12 箭', 'existing groups recalculated with new arrows-per-end')
+await page.locator('.counter-plus').click()
+await page.waitForTimeout(80)
+ok((await txt('.counter-value')) === '3' && (await txt('.counter-volume-value')) === '3 组 · 共 18 箭', '3 groups at 6 per end = 18 arrows')
 await page.locator('.counter-archive-btn').click()
 await page.waitForTimeout(200)
-ok((await txt('.counter-value')) === '0', 'manual save resets current count to 0')
+ok((await txt('.counter-value')) === '0', 'manual save resets current groups to 0')
 ok((await page.locator('.counter-record').count()) === 1, 'manual save adds one record')
 ok((await txt('.counter-record-name')) === '热身组', 'saved record keeps counter name')
-ok((await txt('.counter-record-volume')) === '1 组 · 共 6 箭', 'saved record converts to ends and arrows')
+ok((await txt('.counter-record-volume')) === '3 组 · 共 18 箭', 'saved record stores groups and arrows')
 ok(
-  (await txt('.counter-record-meta')).includes('每组 6 箭 · 保存时已记 6 箭 · 不计环数'),
+  (await txt('.counter-record-meta')).includes('每组 6 箭 · 保存时 3 组 · 不计环数'),
   'saved record notes arrows per end and no ring scoring',
 )
 ok((await txt('.counter-record-time')) !== '—' && (await txt('.counter-record-time')).length > 0, 'saved record shows save time')
 await shot('32b-counter-saved')
 
-// 保存第二条：10 箭 = 1 组 + 4 箭，最新在前；删除旧记录后保留最新一条
-for (let i = 0; i < 10; i += 1) {
+// 保存第二条：4 组 = 24 箭，最新在前；删除旧记录后保留最新一条
+for (let i = 0; i < 4; i += 1) {
   await page.locator('.counter-plus').click()
-  await page.waitForTimeout(40)
+  await page.waitForTimeout(60)
 }
-ok((await txt('.counter-volume-value')) === '1 组 + 4 箭', '10 arrows at 6 per end shows 1 end + 4 arrows')
+ok((await txt('.counter-volume-value')) === '4 组 · 共 24 箭', '4 groups at 6 per end = 24 arrows')
 await page.locator('.counter-archive-btn').click()
 await page.waitForTimeout(200)
 ok((await page.locator('.counter-record').count()) === 2, 'second manual save adds another record')
 const savedVolumes = await texts('.counter-record-volume')
 ok(
-  JSON.stringify(savedVolumes) === JSON.stringify(['1 组 + 4 箭 · 共 10 箭', '1 组 · 共 6 箭']),
+  JSON.stringify(savedVolumes) === JSON.stringify(['4 组 · 共 24 箭', '3 组 · 共 18 箭']),
   `saved counter records newest first (${savedVolumes.join(' | ')})`,
 )
 await page.setViewportSize({ width: 320, height: 760 })
@@ -1344,7 +1366,10 @@ await page.waitForTimeout(200)
 await page.locator('.counter-record').nth(1).locator('.counter-record-del').click()
 await waitDialog(/删除这条训练量记录/)
 ok(
-  (await dialogMessage()).includes('热身组') && (await dialogMessage()).includes('共 6 箭') && (await dialogMessage()).includes('无法恢复'),
+  (await dialogMessage()).includes('热身组') &&
+    (await dialogMessage()).includes('3 组') &&
+    (await dialogMessage()).includes('共 18 箭') &&
+    (await dialogMessage()).includes('无法恢复'),
   'delete counter record dialog explains which volume will be removed',
 )
 await dialogButton('保留记录')
@@ -1355,7 +1380,7 @@ await waitDialog(/删除这条训练量记录/)
 await dialogButton('确认删除')
 await waitDialogClosed()
 ok((await page.locator('.counter-record').count()) === 1, 'confirm delete removes one counter record')
-ok((await txt('.counter-record-volume')) === '1 组 + 4 箭 · 共 10 箭', 'latest counter record remains after deleting older one')
+ok((await txt('.counter-record-volume')) === '4 组 · 共 24 箭', 'latest counter record remains after deleting older one')
 await page.reload({ waitUntil: 'networkidle' })
 await page.waitForSelector('.counter-record')
 ok((await page.locator('.counter-record').count()) === 1 && (await txt('.counter-value')) === '0', 'counter records persist after reload')
@@ -1373,13 +1398,17 @@ ok((await page.locator('.stats-tab.is-active').innerText()).includes('环数统�
 ok((await txt('.stats-page .stats-empty-title')) === '还没有可统计的成绩', 'ring stats empty without counting counter arrows')
 await page.locator('.stats-tab', { hasText: '训练量' }).click()
 await page.waitForSelector('.stats-page .volume-hero')
-ok((await txt('.volume-total')) === '10', 'training volume total arrows = 10')
-const volumeHeroValues = await texts('.volume-hero-value')
-ok(JSON.stringify(volumeHeroValues) === JSON.stringify(['1', '4', '1']), `volume ends / remainder / rounds (${volumeHeroValues.join(', ')})`)
+ok((await txt('.volume-groups')) === '4', 'training volume total groups = 4')
+ok((await txt('.volume-total-arrows')) === '24', 'training volume total arrows = 24')
+const volumeMeta = await txt('.volume-hero-meta')
+ok(volumeMeta.includes('已保存 1 轮'), `volume hero meta shows saved rounds (${volumeMeta})`)
 const volumeRowText = await txt('.volume-row')
 ok(
-  volumeRowText.includes('热身组') && volumeRowText.includes('1 组 + 4 箭') && volumeRowText.includes('共 10 箭'),
-  `volume row lists saved record (${volumeRowText})`,
+  volumeRowText.includes('热身组') &&
+    volumeRowText.includes('4 组') &&
+    volumeRowText.includes('共 24 箭') &&
+    volumeRowText.includes('每组 6 箭 · 保存时 4 组'),
+  `volume row lists saved groups and arrows (${volumeRowText})`,
 )
 ok((await txt('.volume-hero-note')).includes('不计环数'), 'volume hero states it does not count rings')
 await shot('32c-stats-volume')
