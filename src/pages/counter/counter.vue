@@ -244,7 +244,6 @@ function handleBack() {
           <view class="counter-ring counter-ring--inner"></view>
           <view class="counter-plus-copy">
             <text class="counter-plus-main num">+1</text>
-            <text class="counter-plus-sub">点一下 · 记 1 组（{{ counterStore.arrowsPerEnd }} 箭）</text>
           </view>
         </view>
 
@@ -676,13 +675,6 @@ function handleBack() {
   font-weight: 800;
   line-height: 1;
   letter-spacing: 0.01em;
-}
-
-.counter-plus-sub {
-  color: var(--hero-muted);
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: 0.04em;
 }
 
 .counter-actions {
