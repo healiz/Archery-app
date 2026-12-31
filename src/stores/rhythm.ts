@@ -1,5 +1,6 @@
 import { defineStore } from 'pinia'
 import {
+  adjustRhythmBetweenSeconds,
   adjustRhythmPhaseSecond,
   createDefaultRhythmSettings,
   normalizeRhythmSettings,
@@ -30,6 +31,7 @@ function takeSnapshot(store: RhythmSettings): RhythmSettings {
     intervalSec: store.intervalSec,
     phasePresetId: store.phasePresetId,
     phaseSeconds: store.phaseSeconds.slice(),
+    betweenSec: store.betweenSec,
     restPresetId: store.restPresetId,
     restSec: store.restSec,
     soundEnabled: store.soundEnabled,
@@ -67,6 +69,7 @@ export const useRhythmStore = defineStore('rhythm', {
       this.intervalSec = next.intervalSec
       this.phasePresetId = next.phasePresetId
       this.phaseSeconds = next.phaseSeconds
+      this.betweenSec = next.betweenSec
       this.restPresetId = next.restPresetId
       this.restSec = next.restSec
       this.soundEnabled = next.soundEnabled
@@ -90,6 +93,7 @@ export const useRhythmStore = defineStore('rhythm', {
       this.intervalSec = next.intervalSec
       this.phasePresetId = next.phasePresetId
       this.phaseSeconds = next.phaseSeconds.slice()
+      this.betweenSec = next.betweenSec
       this.restPresetId = next.restPresetId
       this.restSec = next.restSec
       this.soundEnabled = next.soundEnabled
@@ -119,6 +123,11 @@ export const useRhythmStore = defineStore('rhythm', {
     adjustPhaseSecond(index: number, delta: number) {
       const current = takeSnapshot(this)
       this.apply(adjustRhythmPhaseSecond(current, index, delta), current)
+    },
+
+    adjustBetweenSeconds(delta: number) {
+      const current = takeSnapshot(this)
+      this.apply(adjustRhythmBetweenSeconds(current, delta), current)
     },
 
     selectRestPreset(presetId: RhythmRestPresetId) {

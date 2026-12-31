@@ -1,14 +1,18 @@
 import { describe, expect, it } from 'vitest'
 import {
+  adjustRhythmBetweenSeconds,
   adjustRhythmPhaseSecond,
+  buildRhythmCycleTimeline,
   buildRhythmPhaseTimeline,
   createDefaultRhythmSettings,
   describeRhythmSettings,
   formatRhythmClock,
+  getRhythmCycleTotalSeconds,
   getRhythmPhaseCue,
   getRhythmPhasePresetSeconds,
   getRhythmPhaseTotalSeconds,
   locateRhythmPhase,
+  normalizeRhythmBetweenSeconds,
   normalizeRhythmIntervalSeconds,
   normalizeRhythmPhaseSecond,
   normalizeRhythmPhaseSeconds,
@@ -21,6 +25,7 @@ import {
   selectRhythmIntervalPreset,
   selectRhythmPhasePreset,
   selectRhythmRestPreset,
+  setRhythmBetweenSeconds,
   setRhythmIntervalSeconds,
   setRhythmMode,
   setRhythmPhaseSecond,
@@ -41,6 +46,7 @@ describe('节奏训练核心逻辑', () => {
       intervalSec: 12,
       phasePresetId: 'standard',
       phaseSeconds: [3, 2, 3, 3, 1, 2],
+      betweenSec: 6,
       restPresetId: 'two',
       restSec: 120,
       soundEnabled: true,
@@ -82,6 +88,14 @@ describe('节奏训练核心逻辑', () => {
     expect(normalizeRhythmPhaseSecond(16)).toBe(15)
     expect(normalizeRhythmPhaseSecond(undefined, 4)).toBe(4)
 
+    expect(normalizeRhythmBetweenSeconds(0)).toBe(0)
+    expect(normalizeRhythmBetweenSeconds(-5)).toBe(0)
+    expect(normalizeRhythmBetweenSeconds(30)).toBe(30)
+    expect(normalizeRhythmBetweenSeconds(31)).toBe(30)
+    expect(normalizeRhythmBetweenSeconds(8.6)).toBe(9)
+    expect(normalizeRhythmBetweenSeconds('12')).toBe(6)
+    expect(normalizeRhythmBetweenSeconds(undefined, 10)).toBe(10)
+
     expect(normalizeRhythmRestSeconds(5)).toBe(15)
     expect(normalizeRhythmRestSeconds(999)).toBe(600)
     expect(normalizeRhythmRestSeconds(180)).toBe(180)
@@ -113,6 +127,7 @@ describe('节奏训练核心逻辑', () => {
       intervalSec: 8,
       phasePresetId: 'fast',
       phaseSeconds: [2, 1, 2, 2, 1, 1],
+      betweenSec: 6,
       restPresetId: 'three',
       restSec: 180,
       soundEnabled: false,
@@ -124,6 +139,7 @@ describe('节奏训练核心逻辑', () => {
       intervalSec: 999,
       phasePresetId: 'custom',
       phaseSeconds: [0, 20, 5, 5, 1, 1],
+      betweenSec: 99,
       restPresetId: 'custom',
       restSec: 2,
     })
@@ -132,6 +148,7 @@ describe('节奏训练核心逻辑', () => {
     expect(custom.intervalSec).toBe(60)
     expect(custom.phasePresetId).toBe('custom')
     expect(custom.phaseSeconds).toEqual([1, 15, 5, 5, 1, 1])
+    expect(custom.betweenSec).toBe(30)
     expect(custom.restPresetId).toBe('custom')
     expect(custom.restSec).toBe(15)
     expect(custom.soundEnabled).toBe(true)
@@ -141,6 +158,7 @@ describe('节奏训练核心逻辑', () => {
       mode: 'unknown',
       intervalSec: 20,
       phaseSeconds: [2, 1, 2, 2, 1, 1],
+      betweenSec: 12,
       restSec: 180,
     })
     expect(inferred.mode).toBe('interval')
@@ -148,6 +166,7 @@ describe('节奏训练核心逻辑', () => {
     expect(inferred.intervalSec).toBe(20)
     expect(inferred.phasePresetId).toBe('fast')
     expect(inferred.phaseSeconds).toEqual([2, 1, 2, 2, 1, 1])
+    expect(inferred.betweenSec).toBe(12)
     expect(inferred.restPresetId).toBe('three')
     expect(inferred.restSec).toBe(180)
 
@@ -160,6 +179,7 @@ describe('节奏训练核心逻辑', () => {
     expect(inferredCustom.intervalSec).toBe(33)
     expect(inferredCustom.phasePresetId).toBe('custom')
     expect(inferredCustom.phaseSeconds).toEqual([1, 1, 1, 1, 1, 2])
+    expect(inferredCustom.betweenSec).toBe(6)
     expect(inferredCustom.restPresetId).toBe('custom')
     expect(inferredCustom.restSec).toBe(45)
   })
@@ -239,11 +259,24 @@ describe('节奏训练核心逻辑', () => {
     expect(adjustRhythmPhaseSecond(adjusted, 2, 20).phaseSeconds[2]).toBe(15)
     expect(adjustRhythmPhaseSecond(adjusted, 2, Number.NaN)).toBe(adjusted)
     expect(adjustRhythmPhaseSecond(adjusted, 99, 1)).toBe(adjusted)
+
+    const betweenMore = setRhythmBetweenSeconds(base, 9)
+    expect(betweenMore.betweenSec).toBe(9)
+    expect(betweenMore.phasePresetId).toBe('standard')
+    expect(setRhythmBetweenSeconds(betweenMore, 9)).toBe(betweenMore)
+    expect(setRhythmBetweenSeconds(betweenMore, 99).betweenSec).toBe(30)
+    expect(setRhythmBetweenSeconds(betweenMore, -3).betweenSec).toBe(0)
+    const adjustedBetween = adjustRhythmBetweenSeconds(betweenMore, 2)
+    expect(adjustedBetween.betweenSec).toBe(11)
+    expect(adjustRhythmBetweenSeconds(adjustedBetween, -99).betweenSec).toBe(0)
+    expect(adjustRhythmBetweenSeconds(adjustedBetween, Number.NaN)).toBe(adjustedBetween)
   })
 
-  it('构建分阶段时间轴并按毫秒定位当前阶段与循环', () => {
-    const timeline = buildRhythmPhaseTimeline([3, 2, 3, 3, 1, 2])
-    expect(timeline.map((item) => [item.id, item.name, item.seconds, item.startMs, item.endMs])).toEqual([
+  it('构建分阶段与含箭间缓和的时间轴，并按毫秒定位当前阶段与循环', () => {
+    const phaseTimeline = buildRhythmPhaseTimeline([3, 2, 3, 3, 1, 2])
+    expect(
+      phaseTimeline.map((item) => [item.id, item.name, item.seconds, item.startMs, item.endMs]),
+    ).toEqual([
       ['prepare', '准备', 3, 0, 3000],
       ['draw', '举弓', 2, 3000, 5000],
       ['full', '拉满', 3, 5000, 8000],
@@ -255,15 +288,33 @@ describe('节奏训练核心逻辑', () => {
     expect(getRhythmPhaseTotalSeconds('bad')).toBe(14)
     expect(getRhythmPhaseTotalSeconds([0, 99, 1, 1, 1, 1])).toBe(20)
 
+    const timeline = buildRhythmCycleTimeline([3, 2, 3, 3, 1, 2], 6)
+    expect(
+      timeline.map((item) => [item.id, item.name, item.kind, item.seconds, item.startMs, item.endMs]),
+    ).toEqual([
+      ['prepare', '准备', 'phase', 3, 0, 3000],
+      ['draw', '举弓', 'phase', 2, 3000, 5000],
+      ['full', '拉满', 'phase', 3, 5000, 8000],
+      ['aim', '瞄准', 'phase', 3, 8000, 11000],
+      ['release', '松手', 'phase', 1, 11000, 12000],
+      ['follow', '跟随', 'phase', 2, 12000, 14000],
+      ['between', '箭间缓和', 'between', 6, 14000, 20000],
+    ])
+    expect(buildRhythmCycleTimeline([3, 2, 3, 3, 1, 2], 0).length).toBe(6)
+    expect(getRhythmCycleTotalSeconds([3, 2, 3, 3, 1, 2], 6)).toBe(20)
+    expect(getRhythmCycleTotalSeconds([3, 2, 3, 3, 1, 2], 0)).toBe(14)
+    expect(getRhythmCycleTotalSeconds([3, 2, 3, 3, 1, 2], 99)).toBe(44)
+
     expect(locateRhythmPhase(timeline, 0)).toMatchObject({
       index: 0,
       id: 'prepare',
       name: '准备',
+      kind: 'phase',
       cycle: 0,
       elapsedMs: 0,
       durationMs: 3000,
       remainingMs: 3000,
-      cycleRemainingMs: 14000,
+      cycleRemainingMs: 20000,
     })
     expect(locateRhythmPhase(timeline, 2999)).toMatchObject({ index: 0, remainingMs: 1 })
     expect(locateRhythmPhase(timeline, 3000)).toMatchObject({
@@ -272,41 +323,73 @@ describe('节奏训练核心逻辑', () => {
       elapsedMs: 0,
       durationMs: 2000,
       remainingMs: 2000,
-      cycleRemainingMs: 11000,
+      cycleRemainingMs: 17000,
     })
     expect(locateRhythmPhase(timeline, 7999)).toMatchObject({ index: 2, id: 'full', remainingMs: 1 })
     expect(locateRhythmPhase(timeline, 8000)).toMatchObject({ index: 3, id: 'aim' })
     expect(locateRhythmPhase(timeline, 11000)).toMatchObject({ index: 4, id: 'release', durationMs: 1000 })
     expect(locateRhythmPhase(timeline, 12000)).toMatchObject({ index: 5, id: 'follow', durationMs: 2000 })
     expect(locateRhythmPhase(timeline, 14000)).toMatchObject({
+      index: 6,
+      id: 'between',
+      name: '箭间缓和',
+      kind: 'between',
+      cycle: 0,
+      elapsedMs: 0,
+      durationMs: 6000,
+      remainingMs: 6000,
+      cycleRemainingMs: 6000,
+    })
+    expect(locateRhythmPhase(timeline, 17000)).toMatchObject({
+      id: 'between',
+      kind: 'between',
+      elapsedMs: 3000,
+      remainingMs: 3000,
+      cycleRemainingMs: 3000,
+    })
+    expect(locateRhythmPhase(timeline, 19999)).toMatchObject({ id: 'between', remainingMs: 1 })
+    expect(locateRhythmPhase(timeline, 20000)).toMatchObject({
       index: 0,
       id: 'prepare',
+      kind: 'phase',
       cycle: 1,
       remainingMs: 3000,
-      cycleRemainingMs: 14000,
+      cycleRemainingMs: 20000,
     })
-    expect(locateRhythmPhase(timeline, 15500)).toMatchObject({
+    expect(locateRhythmPhase(timeline, 21500)).toMatchObject({
       index: 0,
       id: 'prepare',
       cycle: 1,
       elapsedMs: 1500,
       remainingMs: 1500,
-      cycleRemainingMs: 12500,
+      cycleRemainingMs: 18500,
     })
-    expect(locateRhythmPhase(timeline, 17500)).toMatchObject({
+    expect(locateRhythmPhase(timeline, 23500)).toMatchObject({
       index: 1,
       id: 'draw',
       cycle: 1,
       elapsedMs: 500,
       remainingMs: 1500,
-      cycleRemainingMs: 10500,
+      cycleRemainingMs: 16500,
     })
     expect(locateRhythmPhase(timeline, -100)).toMatchObject({ index: 0, cycle: 0, elapsedMs: 0 })
     expect(locateRhythmPhase(timeline, Number.NaN)).toMatchObject({ index: 0, cycle: 0 })
+
+    // 箭间缓和为 0 时与六阶段时间轴一致，紧跟跟随进入下一轮准备
+    const noBetween = buildRhythmCycleTimeline([3, 2, 3, 3, 1, 2], 0)
+    expect(locateRhythmPhase(noBetween, 14000)).toMatchObject({
+      index: 0,
+      id: 'prepare',
+      kind: 'phase',
+      cycle: 1,
+      remainingMs: 3000,
+      cycleRemainingMs: 14000,
+    })
   })
 
   it('阶段提示类型、时间格式化与方案摘要', () => {
     expect(getRhythmPhaseCue('release')).toBe('release')
+    expect(getRhythmPhaseCue('between')).toBe('rest')
     expect(getRhythmPhaseCue('prepare')).toBe('phase')
     expect(getRhythmPhaseCue('aim')).toBe('phase')
 
@@ -319,9 +402,17 @@ describe('节奏训练核心逻辑', () => {
     expect(formatRhythmClock(Number.NaN)).toBe('00:00')
 
     expect(describeRhythmSettings(makeSettings())).toBe('固定节拍 · 每 12 秒一拍')
+    expect(describeRhythmSettings(makeSettings({ mode: 'phases' }))).toBe('分阶段节奏 · 一轮 20 秒')
     expect(
-      describeRhythmSettings(makeSettings({ mode: 'phases', phaseSeconds: [2, 1, 2, 2, 1, 1] })),
+      describeRhythmSettings(
+        makeSettings({ mode: 'phases', phaseSeconds: [2, 1, 2, 2, 1, 1], betweenSec: 0 }),
+      ),
     ).toBe('分阶段节奏 · 一轮 9 秒')
+    expect(
+      describeRhythmSettings(
+        makeSettings({ mode: 'phases', phaseSeconds: [2, 1, 2, 2, 1, 1], betweenSec: 4 }),
+      ),
+    ).toBe('分阶段节奏 · 一轮 13 秒')
     expect(describeRhythmSettings(makeSettings({ mode: 'rest', restSec: 180 }))).toBe('组间休息 · 03:00')
   })
 })

@@ -78,6 +78,7 @@ const rhythmDesc = computed(
       intervalSec: rhythmStore.intervalSec,
       phasePresetId: rhythmStore.phasePresetId,
       phaseSeconds: rhythmStore.phaseSeconds,
+      betweenSec: rhythmStore.betweenSec,
       restPresetId: rhythmStore.restPresetId,
       restSec: rhythmStore.restSec,
       soundEnabled: rhythmStore.soundEnabled,

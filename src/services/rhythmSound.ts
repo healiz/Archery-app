@@ -1,6 +1,8 @@
 import type { RhythmCueKind } from '@/core/rhythm'
 
-type AudioContextCtor = new () => AudioContext
+interface AudioContextLike extends AudioContext {}
+
+type AudioContextCtor = new () => AudioContextLike
 
 interface CueTone {
   freq: number
@@ -10,21 +12,25 @@ interface CueTone {
 }
 
 const CUE_TONES: Record<RhythmCueKind, CueTone[]> = {
-  countdown: [{ freq: 660, ms: 70, gain: 0.1 }],
-  beat: [{ freq: 880, ms: 115, gain: 0.15 }],
-  phase: [{ freq: 620, ms: 90, gain: 0.11 }],
+  countdown: [{ freq: 880, ms: 150, gain: 0.26 }],
+  beat: [{ freq: 960, ms: 130, gain: 0.2 }],
+  phase: [{ freq: 680, ms: 100, gain: 0.16 }],
   release: [
-    { freq: 880, ms: 70, gain: 0.14 },
-    { freq: 1180, ms: 110, gain: 0.15, offsetMs: 100 },
+    { freq: 940, ms: 75, gain: 0.17 },
+    { freq: 1220, ms: 120, gain: 0.18, offsetMs: 105 },
+  ],
+  rest: [
+    { freq: 520, ms: 95, gain: 0.15 },
+    { freq: 430, ms: 135, gain: 0.15, offsetMs: 125 },
   ],
   warn: [
-    { freq: 740, ms: 65, gain: 0.12 },
-    { freq: 740, ms: 65, gain: 0.12, offsetMs: 130 },
+    { freq: 780, ms: 70, gain: 0.15 },
+    { freq: 780, ms: 70, gain: 0.15, offsetMs: 140 },
   ],
   finish: [
-    { freq: 880, ms: 80, gain: 0.14 },
-    { freq: 1100, ms: 80, gain: 0.15, offsetMs: 130 },
-    { freq: 1320, ms: 170, gain: 0.16, offsetMs: 260 },
+    { freq: 880, ms: 80, gain: 0.16 },
+    { freq: 1100, ms: 80, gain: 0.17, offsetMs: 130 },
+    { freq: 1320, ms: 180, gain: 0.18, offsetMs: 260 },
   ],
 }
 
@@ -33,14 +39,15 @@ const MP3_REPEATS: Record<RhythmCueKind, number> = {
   beat: 1,
   phase: 1,
   release: 2,
+  rest: 2,
   warn: 2,
   finish: 3,
 }
 
-let audioCtx: AudioContext | null = null
+let audioCtx: AudioContextLike | null = null
 let audioFailed = false
 
-function getAudioContext(): AudioContext | null {
+function getAudioContext(): AudioContextLike | null {
   if (audioCtx) return audioCtx
   if (audioFailed) return null
   if (typeof window === 'undefined') return null
@@ -62,7 +69,7 @@ function getAudioContext(): AudioContext | null {
   }
 }
 
-function scheduleTone(ctx: AudioContext, tone: CueTone): void {
+function scheduleTone(ctx: AudioContextLike, tone: CueTone): void {
   const startAt = ctx.currentTime + (tone.offsetMs ?? 0) / 1000
   const duration = tone.ms / 1000
   const gainValue = tone.gain ?? 0.12
@@ -83,12 +90,28 @@ function scheduleTone(ctx: AudioContext, tone: CueTone): void {
   }
 }
 
+function scheduleCue(ctx: AudioContextLike, kind: RhythmCueKind): void {
+  try {
+    for (const tone of CUE_TONES[kind]) scheduleTone(ctx, tone)
+  } catch {
+    // 忽略单次调度失败。
+  }
+}
+
 function playWithWebAudio(kind: RhythmCueKind): boolean {
   const ctx = getAudioContext()
   if (!ctx) return false
   try {
-    if (ctx.state === 'suspended') void ctx.resume().catch(() => undefined)
-    for (const tone of CUE_TONES[kind]) scheduleTone(ctx, tone)
+    // 移动端浏览器在 AudioContext 仍为 suspended 时直接调度会丢失提示音；
+    // 等 resume() 完成（上下文进入 running）后再调度，确保倒数第一声也能播放。
+    if (ctx.state !== 'running') {
+      ctx
+        .resume()
+        .then(() => scheduleCue(ctx, kind))
+        .catch(() => undefined)
+    } else {
+      scheduleCue(ctx, kind)
+    }
     return true
   } catch {
     return false
@@ -139,16 +162,21 @@ function playWithMiniAudio(kind: RhythmCueKind): void {
 }
 
 /**
- * 在用户点击开始时调用，提前解锁/恢复音频上下文，避免后续自动提示音被浏览器拦截。
- * 需在点击事件同步调用链内调用。
+ * 在用户点击开始时调用，提前解锁/恢复音频上下文。
+ * 同步播放一段静音缓冲，兼容 iOS Safari 等要求用户手势内真正播放音频的浏览器。
  */
 export function unlockRhythmAudio(): void {
   const ctx = getAudioContext()
   if (!ctx) return
   try {
-    if (ctx.state === 'suspended') void ctx.resume().catch(() => undefined)
+    if (ctx.state !== 'running') void ctx.resume().catch(() => undefined)
+    const buffer = ctx.createBuffer(1, 1, 22050)
+    const source = ctx.createBufferSource()
+    source.buffer = buffer
+    source.connect(ctx.destination)
+    source.start(0)
   } catch {
-    // 忽略解锁失败。
+    // 忽略解锁失败，后续提示音仍会尝试播放。
   }
 }
 

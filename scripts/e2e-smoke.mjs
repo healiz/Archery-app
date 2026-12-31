@@ -552,7 +552,8 @@ ok((await txt('.rhythm-status-pill')) === '待开始', 'rhythm end returns to id
 await page.locator('.rhythm-mode-tab').filter({ hasText: '分阶段' }).click()
 await page.waitForTimeout(100)
 ok((await txt('.rhythm-config-title')) === '阶段节奏', 'rhythm phases config shown')
-ok((await txt('.rhythm-ring-value')) === '14', 'rhythm phases idle monitor shows total seconds')
+ok((await txt('.rhythm-ring-value')) === '20', 'rhythm phases idle monitor includes between-arrow buffer')
+ok((await txt('.rhythm-between-value')) === '6秒', 'rhythm between-arrow buffer defaults to 6 seconds')
 const rhythmPhasePresetLabels = await texts('.rhythm-phase-pill-name')
 ok(
   rhythmPhasePresetLabels.join('|') === '准备|举弓|拉满|瞄准|松手|跟随',
@@ -560,7 +561,7 @@ ok(
 )
 await page.locator('.rhythm-preset-chip').filter({ hasText: '快节奏' }).first().click()
 await page.waitForTimeout(80)
-ok((await txt('.rhythm-ring-value')) === '9', 'rhythm fast phase preset updates total seconds')
+ok((await txt('.rhythm-ring-value')) === '15', 'rhythm fast phase preset updates total seconds including buffer')
 await page.locator('.rhythm-preset-chip').filter({ hasText: '自定义' }).first().click()
 await page.waitForTimeout(80)
 ok((await page.locator('.rhythm-phase-edit-row').count()) === 6, 'rhythm custom phase editor lists six rows')
@@ -568,12 +569,25 @@ const firstPhaseRow = page.locator('.rhythm-phase-edit-row').first()
 await firstPhaseRow.locator('.rhythm-mini-btn').last().click()
 await page.waitForTimeout(80)
 ok((await firstPhaseRow.locator('.rhythm-phase-edit-sec').innerText()).includes('3 秒'), 'rhythm phase stepper increments stage seconds')
-ok((await txt('.rhythm-ring-value')) === '10', 'rhythm phase total updates after stepper')
+ok((await txt('.rhythm-ring-value')) === '16', 'rhythm phase total updates after stepper')
+await page.locator('.rhythm-between-row .rhythm-step-btn').last().click()
+await page.waitForTimeout(80)
+ok((await txt('.rhythm-between-value')) === '7秒', 'rhythm between-arrow stepper increments buffer')
+ok((await txt('.rhythm-ring-value')) === '17', 'rhythm between-arrow buffer adds to total cycle')
+await page.locator('.rhythm-between-row .rhythm-step-btn').first().click()
+await page.waitForTimeout(80)
+ok((await txt('.rhythm-ring-value')) === '16', 'rhythm between-arrow stepper decrements buffer')
 
 await page.locator('.rhythm-primary-btn').click()
 await page.waitForTimeout(120)
 ok((await txt('.rhythm-status-pill')) === '倒数准备', 'rhythm phases start shows countdown')
-ok((await txt('.rhythm-plan-summary')) === '分阶段节奏 · 一轮 10 秒', 'rhythm phases summary reflects custom stages')
+ok((await txt('.rhythm-plan-summary')) === '分阶段节奏 · 一轮 16 秒', 'rhythm phases summary reflects custom stages and buffer')
+const rhythmStageChips = await texts('.rhythm-stage-chip')
+ok(
+  rhythmStageChips.length === 7 && rhythmStageChips[6].includes('箭间缓和'),
+  'rhythm phase strip appends between-arrow buffer stage',
+)
+await shot('01d-rhythm-phases')
 await page.locator('.rhythm-secondary-btn').click()
 await page.waitForTimeout(80)
 
@@ -621,6 +635,15 @@ const rhythmOverflow = await layoutOverflow(
   '.rhythm-intro, .rhythm-modes, .rhythm-config, .rhythm-monitor, .rhythm-toggles',
 )
 ok(rhythmOverflow.length === 0, `rhythm page fits 320px viewport (${JSON.stringify(rhythmOverflow)})`)
+await page.locator('.rhythm-mode-tab').filter({ hasText: '分阶段' }).click()
+await page.waitForTimeout(100)
+const rhythmPhasesOverflow = await layoutOverflow(
+  '.rhythm-intro, .rhythm-modes, .rhythm-config, .rhythm-between-row, .rhythm-monitor, .rhythm-toggles',
+)
+ok(
+  rhythmPhasesOverflow.length === 0,
+  `rhythm phases custom editor fits 320px viewport (${JSON.stringify(rhythmPhasesOverflow)})`,
+)
 await page.locator('.rhythm-mode-tab').filter({ hasText: '固定节拍' }).click()
 await page.waitForTimeout(100)
 await shot('01e-rhythm-320')

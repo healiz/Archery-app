@@ -10,11 +10,12 @@ import {
   RHYTHM_PHASE_PRESETS,
   RHYTHM_REST_PRESETS,
   RHYTHM_REST_WARN_SEC,
+  buildRhythmCycleTimeline,
   buildRhythmPhaseTimeline,
   describeRhythmSettings,
   formatRhythmClock,
+  getRhythmCycleTotalSeconds,
   getRhythmPhaseCue,
-  getRhythmPhaseTotalSeconds,
   locateRhythmPhase,
   type RhythmCueKind,
   type RhythmIntervalPresetId,
@@ -40,6 +41,7 @@ const HAPTIC_PATTERNS: Record<RhythmCueKind, number | number[]> = {
   beat: 20,
   phase: 10,
   release: [12, 40, 12],
+  rest: [10, 45, 10],
   warn: [16, 60, 16],
   finish: [28, 60, 28, 60, 48],
 }
@@ -165,13 +167,19 @@ const settingsSnapshot = computed<RhythmSettings>(() => ({
   intervalSec: rhythmStore.intervalSec,
   phasePresetId: rhythmStore.phasePresetId,
   phaseSeconds: rhythmStore.phaseSeconds.slice(),
+  betweenSec: rhythmStore.betweenSec,
   restPresetId: rhythmStore.restPresetId,
   restSec: rhythmStore.restSec,
   soundEnabled: rhythmStore.soundEnabled,
 }))
 const planSummary = computed(() => describeRhythmSettings(settingsSnapshot.value))
 const phaseTimeline = computed(() => buildRhythmPhaseTimeline(rhythmStore.phaseSeconds))
-const totalPhaseSec = computed(() => getRhythmPhaseTotalSeconds(rhythmStore.phaseSeconds))
+const cycleTimeline = computed(() =>
+  buildRhythmCycleTimeline(rhythmStore.phaseSeconds, rhythmStore.betweenSec),
+)
+const totalCycleSec = computed(() =>
+  getRhythmCycleTotalSeconds(rhythmStore.phaseSeconds, rhythmStore.betweenSec),
+)
 const intervalDurationMs = computed(() => rhythmStore.intervalSec * 1000)
 const restDurationMs = computed(() => rhythmStore.restSec * 1000)
 
@@ -180,7 +188,7 @@ const isCountdownView = computed(
   () => status.value === 'countdown' || (status.value === 'paused' && pausedFrom.value === 'countdown'),
 )
 
-const activePhasePosition = computed(() => locateRhythmPhase(phaseTimeline.value, elapsedMs.value))
+const activePhasePosition = computed(() => locateRhythmPhase(cycleTimeline.value, elapsedMs.value))
 
 const countdownRemainingMs = computed(() =>
   Math.max(0, COUNTDOWN_MS - Math.min(COUNTDOWN_MS, countdownElapsedMs.value)),
@@ -214,7 +222,7 @@ const statusTone = computed(() => {
 const centerLabel = computed(() => {
   if (status.value === 'idle') {
     if (mode.value === 'interval') return '每箭间隔'
-    if (mode.value === 'phases') return '一轮射箭'
+    if (mode.value === 'phases') return '一轮循环'
     return '休息时长'
   }
   if (isCountdownView.value) return '准备开始'
@@ -229,7 +237,7 @@ const isClockValue = computed(() => mode.value === 'rest')
 const centerValue = computed(() => {
   if (status.value === 'idle') {
     if (mode.value === 'interval') return String(rhythmStore.intervalSec)
-    if (mode.value === 'phases') return String(totalPhaseSec.value)
+    if (mode.value === 'phases') return String(totalCycleSec.value)
     return formatRhythmClock(rhythmStore.restSec)
   }
   if (isCountdownView.value) {
@@ -278,7 +286,7 @@ const monitorDetail = computed(() => {
       return `3-2-1 倒数后开始，每 ${rhythmStore.intervalSec} 秒提示一拍`
     }
     if (mode.value === 'phases') {
-      return '准备 → 举弓 → 拉满 → 瞄准 → 松手 → 跟随'
+      return '准备 → 举弓 → 拉满 → 瞄准 → 松手 → 跟随 → 箭间缓和，循环进行'
     }
     return `倒计时休息，结束前 ${RHYTHM_REST_WARN_SEC} 秒提醒`
   }
@@ -292,7 +300,13 @@ const monitorDetail = computed(() => {
   }
   if (mode.value === 'phases') {
     const position = activePhasePosition.value
-    return `第 ${position.index + 1} / ${phaseTimeline.value.length} 阶段 · 本轮还剩 ${Math.ceil(
+    if (position.kind === 'between') {
+      return `第 ${position.cycle + 1} 箭完成 · 放松调整，${Math.max(
+        1,
+        Math.ceil(position.remainingMs / 1000),
+      )} 秒后进入下一箭准备`
+    }
+    return `第 ${position.cycle + 1} 箭 · 第 ${position.index + 1} / ${phaseTimeline.value.length} 阶段 · 本轮还剩 ${Math.ceil(
       position.cycleRemainingMs / 1000,
     )} 秒`
   }
@@ -300,10 +314,10 @@ const monitorDetail = computed(() => {
 })
 
 const showMonitorPhases = computed(() => mode.value === 'phases' && status.value !== 'idle')
-const highlightPhaseIndex = computed(() => {
-  if (mode.value !== 'phases') return -1
-  if (status.value === 'idle' || isCountdownView.value) return -1
-  return activePhasePosition.value.index
+const highlightStageId = computed(() => {
+  if (mode.value !== 'phases') return ''
+  if (status.value === 'idle' || isCountdownView.value) return ''
+  return activePhasePosition.value.id
 })
 
 const primaryLabel = computed(() => {
@@ -323,7 +337,9 @@ const configTitle = computed(() => {
 
 const configNote = computed(() => {
   if (mode.value === 'interval') return `当前每 ${rhythmStore.intervalSec} 秒一拍`
-  if (mode.value === 'phases') return `一轮 ${totalPhaseSec.value} 秒`
+  if (mode.value === 'phases') {
+    return `一轮 ${totalCycleSec.value} 秒（含箭间 ${rhythmStore.betweenSec} 秒）`
+  }
   return `当前 ${formatRhythmClock(rhythmStore.restSec)}`
 })
 
@@ -402,6 +418,12 @@ function commitRestInput() {
 function adjustPhase(index: number, delta: number) {
   if (status.value !== 'idle') return
   rhythmStore.adjustPhaseSecond(index, delta)
+  triggerHaptic(settingsStore.haptics, 6)
+}
+
+function adjustBetween(delta: number) {
+  if (status.value !== 'idle') return
+  rhythmStore.adjustBetweenSeconds(delta)
   triggerHaptic(settingsStore.haptics, 6)
 }
 
@@ -570,7 +592,7 @@ function onTick() {
   }
 
   if (mode.value === 'phases') {
-    const timeline = phaseTimeline.value
+    const timeline = cycleTimeline.value
     const totalMs = timeline.length ? timeline[timeline.length - 1].endMs : 0
     if (totalMs <= 0) return
     const cycle = Math.floor(elapsed / totalMs)
@@ -731,10 +753,12 @@ function handleBack() {
                 class="rhythm-preset-chip"
                 :class="{ 'is-active': rhythmStore.phasePresetId === preset.id }"
                 role="button"
-                :aria-label="`${preset.label} ${getRhythmPhaseTotalSeconds(preset.seconds)} 秒`"
+                :aria-label="`${preset.label} ${getRhythmCycleTotalSeconds(preset.seconds, rhythmStore.betweenSec)} 秒`"
                 @tap="pickPhasePreset(preset.id)"
               >
-                <text class="rhythm-preset-main num">{{ getRhythmPhaseTotalSeconds(preset.seconds) }} 秒</text>
+                <text class="rhythm-preset-main num">
+                  {{ getRhythmCycleTotalSeconds(preset.seconds, rhythmStore.betweenSec) }} 秒
+                </text>
                 <text class="rhythm-preset-sub">{{ preset.label }}</text>
               </view>
               <view
@@ -783,6 +807,35 @@ function handleBack() {
               <view v-for="phase in phaseTimeline" :key="phase.id" class="rhythm-phase-pill">
                 <text class="rhythm-phase-pill-name">{{ phase.name }}</text>
                 <text class="rhythm-phase-pill-sec num">{{ phase.seconds }}s</text>
+              </view>
+            </view>
+
+            <view class="rhythm-between-row">
+              <view class="rhythm-between-copy">
+                <text class="rhythm-between-title">箭间缓和</text>
+                <text class="rhythm-between-note">每箭完成后放松调整，再进入下一箭</text>
+              </view>
+              <view class="rhythm-stepper">
+                <view
+                  class="rhythm-step-btn"
+                  role="button"
+                  aria-label="减少箭间缓和秒数"
+                  @tap="adjustBetween(-1)"
+                >
+                  <text>−</text>
+                </view>
+                <view class="rhythm-step-value rhythm-between-value">
+                  <text class="rhythm-between-num num">{{ rhythmStore.betweenSec }}</text>
+                  <text class="rhythm-step-unit">秒</text>
+                </view>
+                <view
+                  class="rhythm-step-btn"
+                  role="button"
+                  aria-label="增加箭间缓和秒数"
+                  @tap="adjustBetween(1)"
+                >
+                  <text>+</text>
+                </view>
               </view>
             </view>
           </template>
@@ -884,13 +937,16 @@ function handleBack() {
 
         <view v-if="showMonitorPhases" class="rhythm-phase-strip">
           <view
-            v-for="phase in phaseTimeline"
-            :key="phase.id"
+            v-for="stage in cycleTimeline"
+            :key="stage.id"
             class="rhythm-stage-chip"
-            :class="{ 'is-active': phase.index === highlightPhaseIndex }"
+            :class="{
+              'is-active': stage.id === highlightStageId,
+              'is-between': stage.kind === 'between',
+            }"
           >
-            <text class="rhythm-stage-name">{{ phase.name }}</text>
-            <text class="rhythm-stage-sec num">{{ phase.seconds }}s</text>
+            <text class="rhythm-stage-name">{{ stage.name }}</text>
+            <text class="rhythm-stage-sec num">{{ stage.seconds }}s</text>
           </view>
         </view>
 
@@ -1265,6 +1321,53 @@ function handleBack() {
   white-space: nowrap;
 }
 
+.rhythm-between-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 9px;
+  padding-top: 9px;
+  border-top: 1px dashed var(--line);
+}
+
+.rhythm-between-copy {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.rhythm-between-title {
+  color: var(--ink);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.3;
+}
+
+.rhythm-between-note {
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1.35;
+}
+
+.rhythm-between-value {
+  justify-content: center;
+  gap: 2px;
+  width: 54px;
+  padding: 0 4px;
+  box-sizing: border-box;
+}
+
+.rhythm-between-num {
+  color: var(--ink);
+  font-family: var(--font-num);
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1;
+}
+
 .rhythm-monitor {
   position: relative;
   display: flex;
@@ -1468,6 +1571,19 @@ function handleBack() {
 .rhythm-stage-chip.is-active {
   border-color: rgba(233, 181, 77, 0.48);
   background-color: rgba(233, 181, 77, 0.2);
+}
+
+.rhythm-stage-chip.is-between {
+  grid-column: 1 / -1;
+  justify-content: center;
+  gap: 8px;
+  border-style: dashed;
+  border-color: rgba(248, 243, 230, 0.18);
+}
+
+.rhythm-stage-chip.is-between.is-active {
+  border-style: solid;
+  border-color: rgba(233, 181, 77, 0.48);
 }
 
 .rhythm-stage-name {
