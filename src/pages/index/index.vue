@@ -4,10 +4,12 @@ import { onShow } from '@dcloudio/uni-app'
 import AppTabBar from '@/components/AppTabBar.vue'
 import { getBowName, getFace } from '@/core/catalog'
 import { formatAvg, formatMonthDay, formatPercent, formatWeekday, greetingByHour } from '@/core/format'
+import { describeRhythmSettings } from '@/core/rhythm'
 import { getSessionStats } from '@/core/scoring'
 import { aggregateStats } from '@/core/stats'
 import { useCounterStore } from '@/stores/counter'
 import { useOnlineStore } from '@/stores/online'
+import { useRhythmStore } from '@/stores/rhythm'
 import { useSessionStore } from '@/stores/sessions'
 import { useSettingsStore } from '@/stores/settings'
 import {
@@ -16,6 +18,7 @@ import {
   openNewSession,
   openOnlineHub,
   openResult,
+  openRhythm,
   openScoring,
 } from '@/utils/navigation'
 
@@ -40,6 +43,7 @@ const sessionStore = useSessionStore()
 const settingsStore = useSettingsStore()
 const counterStore = useCounterStore()
 const onlineStore = useOnlineStore()
+const rhythmStore = useRhythmStore()
 const themeClass = computed(() => settingsStore.themeClass)
 
 const now = new Date()
@@ -50,6 +54,7 @@ const dateLabel = formatMonthDay(now)
 onShow(() => {
   settingsStore.load()
   counterStore.load()
+  rhythmStore.load()
   onlineStore.ensureLoaded()
   void sessionStore.ensureReady()
 })
@@ -64,6 +69,20 @@ const counterDesc = computed(() => {
   }
   return `日常训练量 · 每组 ${counterStore.arrowsPerEnd} 箭 · 不计环数`
 })
+
+const rhythmDesc = computed(
+  () =>
+    `${describeRhythmSettings({
+      mode: rhythmStore.mode,
+      intervalPresetId: rhythmStore.intervalPresetId,
+      intervalSec: rhythmStore.intervalSec,
+      phasePresetId: rhythmStore.phasePresetId,
+      phaseSeconds: rhythmStore.phaseSeconds,
+      restPresetId: rhythmStore.restPresetId,
+      restSec: rhythmStore.restSec,
+      soundEnabled: rhythmStore.soundEnabled,
+    })} · 不计环数`,
+)
 
 const activeSession = computed(() => sessionStore.activeSession)
 const activeStats = computed(() =>
@@ -131,6 +150,10 @@ function handleCounter() {
   openCounter()
 }
 
+function handleRhythm() {
+  openRhythm()
+}
+
 function handleOnline() {
   openOnlineHub()
 }
@@ -184,13 +207,34 @@ function handleOnline() {
         <text class="storage-note-text">{{ sessionStore.saveError }}</text>
       </view>
 
-      <view class="tool-card rise-in rise-in-1" role="button" aria-label="打开计数器" @tap="handleCounter">
+      <view
+        class="tool-card counter-card rise-in rise-in-1"
+        role="button"
+        aria-label="打开计数器"
+        @tap="handleCounter"
+      >
         <view class="tool-icon">
           <text class="tool-icon-text num">+1</text>
         </view>
         <view class="tool-main">
           <text class="tool-title">计数器</text>
           <text class="tool-desc">{{ counterDesc }}</text>
+        </view>
+        <text class="tool-arrow">→</text>
+      </view>
+
+      <view
+        class="tool-card rhythm-card rise-in rise-in-1"
+        role="button"
+        aria-label="打开节奏训练"
+        @tap="handleRhythm"
+      >
+        <view class="tool-icon rhythm-icon">
+          <text class="rhythm-icon-text">拍</text>
+        </view>
+        <view class="tool-main">
+          <text class="tool-title">节奏训练</text>
+          <text class="tool-desc">{{ rhythmDesc }}</text>
         </view>
         <text class="tool-arrow">→</text>
       </view>
@@ -818,15 +862,18 @@ function handleOnline() {
   background-color: var(--line-strong);
 }
 
-.online-card {
+.online-card,
+.rhythm-card {
   margin-top: 10px;
 }
 
-.online-icon {
+.online-icon,
+.rhythm-icon {
   background-color: var(--brand-soft);
 }
 
-.online-icon-text {
+.online-icon-text,
+.rhythm-icon-text {
   color: var(--brand);
   font-size: 18px;
   font-weight: 700;

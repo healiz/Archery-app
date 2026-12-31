@@ -49,6 +49,12 @@
       }
     },
     {
+      "path": "pages/rhythm/rhythm",
+      "style": {
+        "navigationBarTitleText": "节奏训练"
+      }
+    },
+    {
       "path": "pages/online/online",
       "style": {
         "navigationBarTitleText": "线上赛"

@@ -382,8 +382,8 @@ ok((await txt('.hero-btn')).includes('开始训练'), 'hero primary CTA is 开�
 ok((await txt('.empty-title')) === '从第一组开始', 'empty recent state rendered')
 ok((await overviewValue('训练次数')) === '0', 'overview sessions empty')
 ok((await overviewValue('平均箭值')) === '—', 'overview average empty')
-ok((await txt('.tool-card:not(.online-card) .tool-title')) === '计数器', 'home counter entry shown')
-const counterDescEmpty = await txt('.tool-card:not(.online-card) .tool-desc')
+ok((await txt('.tool-card.counter-card .tool-title')) === '计数器', 'home counter entry shown')
+const counterDescEmpty = await txt('.tool-card.counter-card .tool-desc')
 ok(
   counterDescEmpty.includes('日常训练量') && counterDescEmpty.includes('每组 6 箭') && counterDescEmpty.includes('不计环数'),
   `counter entry describes daily volume without rings (${counterDescEmpty})`,
@@ -392,7 +392,7 @@ await shot('01-home-empty')
 await shotFull('01-home-empty-full')
 
 // Standalone counter: +1 / arrows-per-end / manual save item / rename / reload persistence / -1 / reset confirm
-await page.locator('.tool-card:not(.online-card)').click()
+await page.locator('.tool-card.counter-card').click()
 await page.waitForSelector('.counter-page .counter-plus')
 ok((await txt('.topbar-title')) === '计数器', 'counter page title')
 ok((await txt('.counter-value')) === '0', 'counter starts at 0 groups')
@@ -495,10 +495,144 @@ ok((await txt('.counter-value')) === '2', 'counter can continue after reset')
 await page.locator('.counter-page .topbar-back').click()
 await page.waitForSelector('.home-page')
 ok(
-  (await txt('.tool-card:not(.online-card) .tool-desc')) === '本次已计 2 组（16 箭）· 点此继续',
+  (await txt('.tool-card.counter-card .tool-desc')) === '本次已计 2 组（16 箭）· 点此继续',
   'home counter entry reflects saved groups and arrows',
 )
 pass('home empty + standalone counter verified')
+
+// ============================================================================
+step('Rhythm training tool')
+// ============================================================================
+ok((await txt('.rhythm-card .tool-title')) === '节奏训练', 'home rhythm entry shown')
+ok(
+  (await txt('.rhythm-card .tool-desc')) === '固定节拍 · 每 12 秒一拍 · 不计环数',
+  'rhythm entry describes current plan without rings',
+)
+await page.locator('.rhythm-card').click()
+await page.waitForSelector('.rhythm-page')
+ok((await txt('.rhythm-page .topbar-title')) === '节奏训练', 'rhythm page title')
+ok((await txt('.rhythm-config-title')) === '每箭间隔', 'rhythm interval config shown by default')
+ok((await texts('.rhythm-mode-tab')).join('|') === '固定节拍|分阶段|组间休息', 'rhythm offers three modes')
+ok((await txt('.rhythm-plan-summary')) === '固定节拍 · 每 12 秒一拍', 'rhythm plan summary matches default')
+ok((await txt('.rhythm-ring-value')) === '12', 'rhythm idle monitor shows configured seconds')
+ok((await txt('.rhythm-status-pill')) === '待开始', 'rhythm idle status shown')
+
+// Interval mode: presets + custom + 3-2-1 countdown / pause / resume / end
+await page.locator('.rhythm-preset-chip').filter({ hasText: '快' }).first().click()
+await page.waitForTimeout(80)
+ok((await txt('.rhythm-ring-value')) === '8', 'rhythm quick interval preset updates monitor')
+await page.locator('.rhythm-preset-chip').filter({ hasText: '自定义' }).first().click()
+await page.waitForTimeout(80)
+ok((await page.locator('.rhythm-custom-row input').count()) === 1, 'rhythm custom interval input shown')
+const rhythmIntervalInput = page.locator('.rhythm-custom-row input')
+await rhythmIntervalInput.fill('30')
+await rhythmIntervalInput.blur()
+await page.waitForTimeout(100)
+ok((await txt('.rhythm-ring-value')) === '30', 'rhythm custom interval commits changed seconds')
+ok((await txt('.rhythm-plan-summary')) === '固定节拍 · 每 30 秒一拍', 'rhythm plan summary reflects custom interval')
+
+await page.locator('.rhythm-primary-btn').click()
+await page.waitForTimeout(120)
+ok((await txt('.rhythm-status-pill')) === '倒数准备', 'rhythm interval start shows countdown')
+ok((await txt('.rhythm-ring-value')) === '3', 'rhythm countdown begins at 3')
+await page.locator('.rhythm-primary-btn').click()
+await page.waitForTimeout(100)
+ok((await txt('.rhythm-status-pill')) === '已暂停', 'rhythm pause during countdown works')
+ok((await txt('.rhythm-ring-value')) === '3', 'rhythm paused countdown keeps remaining seconds')
+await page.locator('.rhythm-primary-btn').click()
+await page.waitForTimeout(100)
+ok((await txt('.rhythm-status-pill')) === '倒数准备', 'rhythm resume returns to countdown')
+ok((await txt('.rhythm-primary-btn')) === '暂停', 'rhythm primary button shows pause while active')
+ok((await txt('.rhythm-secondary-btn')) === '结束', 'rhythm secondary button ends session')
+await page.locator('.rhythm-secondary-btn').click()
+await page.waitForTimeout(100)
+ok((await txt('.rhythm-status-pill')) === '待开始', 'rhythm end returns to idle')
+
+// Phases mode: presets + custom stage editor
+await page.locator('.rhythm-mode-tab').filter({ hasText: '分阶段' }).click()
+await page.waitForTimeout(100)
+ok((await txt('.rhythm-config-title')) === '阶段节奏', 'rhythm phases config shown')
+ok((await txt('.rhythm-ring-value')) === '14', 'rhythm phases idle monitor shows total seconds')
+const rhythmPhasePresetLabels = await texts('.rhythm-phase-pill-name')
+ok(
+  rhythmPhasePresetLabels.join('|') === '准备|举弓|拉满|瞄准|松手|跟随',
+  'rhythm phases preview lists six stages in order',
+)
+await page.locator('.rhythm-preset-chip').filter({ hasText: '快节奏' }).first().click()
+await page.waitForTimeout(80)
+ok((await txt('.rhythm-ring-value')) === '9', 'rhythm fast phase preset updates total seconds')
+await page.locator('.rhythm-preset-chip').filter({ hasText: '自定义' }).first().click()
+await page.waitForTimeout(80)
+ok((await page.locator('.rhythm-phase-edit-row').count()) === 6, 'rhythm custom phase editor lists six rows')
+const firstPhaseRow = page.locator('.rhythm-phase-edit-row').first()
+await firstPhaseRow.locator('.rhythm-mini-btn').last().click()
+await page.waitForTimeout(80)
+ok((await firstPhaseRow.locator('.rhythm-phase-edit-sec').innerText()).includes('3 秒'), 'rhythm phase stepper increments stage seconds')
+ok((await txt('.rhythm-ring-value')) === '10', 'rhythm phase total updates after stepper')
+
+await page.locator('.rhythm-primary-btn').click()
+await page.waitForTimeout(120)
+ok((await txt('.rhythm-status-pill')) === '倒数准备', 'rhythm phases start shows countdown')
+ok((await txt('.rhythm-plan-summary')) === '分阶段节奏 · 一轮 10 秒', 'rhythm phases summary reflects custom stages')
+await page.locator('.rhythm-secondary-btn').click()
+await page.waitForTimeout(80)
+
+// Rest mode: presets + custom + start/pause/restart
+await page.locator('.rhythm-mode-tab').filter({ hasText: '组间休息' }).click()
+await page.waitForTimeout(100)
+ok((await txt('.rhythm-config-title')) === '休息时长', 'rhythm rest config shown')
+ok((await txt('.rhythm-ring-value')) === '02:00', 'rhythm rest default monitor shows 2 minutes')
+await page.locator('.rhythm-preset-chip').filter({ hasText: '1 分钟' }).first().click()
+await page.waitForTimeout(80)
+ok((await txt('.rhythm-ring-value')) === '01:00', 'rhythm rest preset updates monitor')
+await page.locator('.rhythm-primary-btn').click()
+await page.waitForTimeout(220)
+ok((await txt('.rhythm-status-pill')) === '休息中', 'rhythm rest starts running')
+ok((await txt('.rhythm-primary-btn')) === '暂停', 'rhythm rest shows pause control')
+await page.locator('.rhythm-primary-btn').click()
+await page.waitForTimeout(100)
+ok((await txt('.rhythm-status-pill')) === '已暂停', 'rhythm rest pauses')
+await page.locator('.rhythm-secondary-btn').click()
+await page.waitForTimeout(100)
+ok((await txt('.rhythm-status-pill')) === '待开始', 'rhythm rest ends back to idle')
+await page.locator('.rhythm-preset-chip').filter({ hasText: '自定义' }).first().click()
+await page.waitForTimeout(80)
+const rhythmRestInput = page.locator('.rhythm-custom-row input')
+await rhythmRestInput.fill('90')
+await rhythmRestInput.blur()
+await page.waitForTimeout(100)
+ok((await txt('.rhythm-ring-value')) === '01:30', 'rhythm custom rest seconds updates monitor')
+
+// Sound toggle persists and does not require backend
+const rhythmSoundToggle = page.locator('.rhythm-toggle').first()
+ok((await rhythmSoundToggle.innerText()).includes('提示音') && (await rhythmSoundToggle.innerText()).includes('开'), 'rhythm sound toggle defaults on')
+await rhythmSoundToggle.click()
+await page.waitForTimeout(100)
+ok((await rhythmSoundToggle.innerText()).includes('关'), 'rhythm sound toggle can turn off')
+await page.reload({ waitUntil: 'networkidle' })
+await page.waitForSelector('.rhythm-page')
+ok((await txt('.rhythm-plan-summary')) === '组间休息 · 01:30', 'rhythm settings persist after reload')
+ok((await page.locator('.rhythm-toggle').first().innerText()).includes('关'), 'rhythm sound setting persists after reload')
+await shot('01d-rhythm-rest')
+
+await page.setViewportSize({ width: 320, height: 760 })
+await page.waitForTimeout(250)
+const rhythmOverflow = await layoutOverflow(
+  '.rhythm-intro, .rhythm-modes, .rhythm-config, .rhythm-monitor, .rhythm-toggles',
+)
+ok(rhythmOverflow.length === 0, `rhythm page fits 320px viewport (${JSON.stringify(rhythmOverflow)})`)
+await page.locator('.rhythm-mode-tab').filter({ hasText: '固定节拍' }).click()
+await page.waitForTimeout(100)
+await shot('01e-rhythm-320')
+await page.setViewportSize({ width: 390, height: 844 })
+await page.waitForTimeout(200)
+await page.locator('.rhythm-page .topbar-back').click()
+await page.waitForSelector('.home-page')
+ok(
+  (await txt('.rhythm-card .tool-desc')) === '固定节拍 · 每 30 秒一拍 · 不计环数',
+  'home rhythm entry reflects saved custom plan',
+)
+pass('rhythm training tool verified')
 
 // ============================================================================
 step('New session page + preset selection')
@@ -980,7 +1114,7 @@ step('Seeded data: home + full stats + filters')
 // ============================================================================
 await tab('首页')
 await page.waitForSelector('.home-page .overview-grid')
-ok((await txt('.tool-card:not(.online-card) .tool-desc')) === '本次已计 2 组（16 箭）· 点此继续', 'counter summary persists across flows')
+ok((await txt('.tool-card.counter-card .tool-desc')) === '本次已计 2 组（16 箭）· 点此继续', 'counter summary persists across flows')
 ok((await overviewValue('训练次数')) === '10', 'overview sessions = 10 after import')
 ok((await overviewValue('累计箭数')) === '180', 'overview arrows = 180 after import')
 ok((await overviewValue('平均箭值')) === '8.47', 'overview average = 8.47 after import')
@@ -1298,7 +1432,7 @@ await tab('首页')
 await page.waitForSelector('.home-page')
 ok((await page.locator('.empty-title').count()) === 1 && (await txt('.empty-title')) === '从第一组开始', 'home empty state after clear')
 ok((await overviewValue('训练次数')) === '0', 'overview reset after clear')
-ok((await txt('.tool-card:not(.online-card) .tool-desc')) === '本次已计 2 组（16 箭）· 点此继续', 'standalone counter survives clearing training data')
+ok((await txt('.tool-card.counter-card .tool-desc')) === '本次已计 2 组（16 箭）· 点此继续', 'standalone counter survives clearing training data')
 await tab('统计')
 await page.waitForSelector('.stats-page .stats-empty')
 ok((await txt('.stats-empty-title')) === '还没有可统计的成绩', 'stats empty state after clear')
@@ -1316,7 +1450,7 @@ pass('clear-all flow verified')
 step('Counter manual save, volume records and training-volume stats')
 // ============================================================================
 // 清空训练数据不会清计数器；先验证计数器当前计数仍在，再手动保存为训练量记录
-await page.locator('.tool-card:not(.online-card)').click()
+await page.locator('.tool-card.counter-card').click()
 await page.waitForSelector('.counter-page .counter-plus')
 ok((await txt('.counter-value')) === '2', 'counter current groups survive clearing training data')
 ok((await txt('.counter-perend-chip.is-active')).replace(/\s+/g, '') === '8箭/组', 'counter arrows-per-end survives clearing training data')
@@ -1387,7 +1521,7 @@ ok((await page.locator('.counter-record').count()) === 1 && (await txt('.counter
 await page.locator('.counter-page .topbar-back').click()
 await page.waitForSelector('.home-page')
 ok(
-  (await txt('.tool-card:not(.online-card) .tool-desc')) === '日常训练量 · 已保存 1 轮 · 不计环数',
+  (await txt('.tool-card.counter-card .tool-desc')) === '日常训练量 · 已保存 1 轮 · 不计环数',
   'home counter entry reflects saved training volume',
 )
 

@@ -27,6 +27,10 @@ export function openCounter(): void {
   uni.navigateTo({ url: '/pages/counter/counter' })
 }
 
+export function openRhythm(): void {
+  uni.navigateTo({ url: '/pages/rhythm/rhythm' })
+}
+
 export function openNewSession(repeatId?: string): void {
   const url = repeatId
     ? `/pages/new-session/new-session?repeat=${encodeURIComponent(repeatId)}`
