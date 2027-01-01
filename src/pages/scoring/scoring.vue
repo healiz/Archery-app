@@ -48,7 +48,9 @@ const editingSlot = ref(-1)
 const undoStack = ref<UndoEntry[]>([])
 const showExitConfirm = ref(false)
 const showFinishConfirm = ref(false)
+const showAbandonConfirm = ref(false)
 const finishing = ref(false)
+const abandoning = ref(false)
 const keyPulse = ref('')
 
 const settingsStore = useSettingsStore()
@@ -445,6 +447,36 @@ async function doFinish() {
     replaceWithResult(finished.id, true)
   } finally {
     finishing.value = false
+  }
+}
+
+const abandonDialogMessage = computed(() =>
+  isMatchMode.value
+    ? '放弃后本场已记成绩会从本机清除，不会提交比赛，也不会进入训练记录与统计，且无法撤销。'
+    : '放弃后本场已记成绩会全部清除，不会进入训练记录、统计与个人最佳，且无法撤销。',
+)
+
+async function doAbandon() {
+  const current = session.value
+  if (!current || abandoning.value) return
+  const meta = matchMeta.value
+  abandoning.value = true
+  try {
+    const ok = await sessionStore.deleteSession(current.id)
+    if (!ok) {
+      uni.showToast({ title: '放弃失败，请重试', icon: 'none' })
+      return
+    }
+    showAbandonConfirm.value = false
+    uni.showToast({ title: '已放弃本场记分', icon: 'none' })
+    if (meta) {
+      onlineStore.clearSession(meta.code)
+      replaceWithMatch(meta.code)
+      return
+    }
+    goHome()
+  } finally {
+    abandoning.value = false
   }
 }
 
@@ -860,9 +892,12 @@ function keyPulseClass(key: string): string {
         <text v-else>逐箭自动保存 · 点已填箭位可改分 · 数据仅存本机</text>
       </view>
 
-      <view v-if="!allComplete && !isMatchMode" class="early-row">
-        <view class="early-btn" @tap="showFinishConfirm = true">
+      <view class="early-row">
+        <view v-if="!allComplete && !isMatchMode" class="early-btn" @tap="showFinishConfirm = true">
           <text>提前结束本场训练</text>
+        </view>
+        <view class="early-btn early-btn--danger" @tap="showAbandonConfirm = true">
+          <text>放弃本场记分</text>
         </view>
       </view>
     </view>
@@ -906,6 +941,17 @@ function keyPulseClass(key: string): string {
       :danger="true"
       @cancel="showFinishConfirm = false"
       @confirm="doFinish"
+    />
+
+    <AppDialog
+      :visible="showAbandonConfirm"
+      title="放弃本场记分？"
+      :message="abandonDialogMessage"
+      cancel-text="继续记分"
+      confirm-text="确认放弃"
+      :danger="true"
+      @cancel="showAbandonConfirm = false"
+      @confirm="doAbandon"
     />
 
     <!-- 线上赛提交面板：全部组记满后弹出，按照片策略选择/必传 -->
@@ -1688,7 +1734,9 @@ function keyPulseClass(key: string): string {
 
 .early-row {
   display: flex;
+  flex-wrap: wrap;
   justify-content: center;
+  gap: 8px;
   margin-top: 12px;
 }
 
@@ -1706,6 +1754,11 @@ function keyPulseClass(key: string): string {
   font-weight: 600;
   cursor: pointer;
   user-select: none;
+}
+
+.early-btn--danger {
+  color: var(--danger);
+  border-color: var(--line);
 }
 
 .early-btn:active {

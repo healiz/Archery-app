@@ -1,8 +1,9 @@
 /**
  * 节奏训练（独立辅助工具）的纯逻辑。
- * - 固定节拍：每隔 N 秒提示一次，适合练每箭节奏一致；
- * - 分阶段：把一箭拆成 准备 → 举弓 → 拉满 → 瞄准 → 松手 → 跟随，
- *   随后插入「箭间缓和」（放松调整、准备下一箭）再循环；
+ * - 固定节拍：每箭动作过程（N 秒，逐秒提示）→ 恢复休息（可自定义）→ 下一箭；
+ *   首轮由 3-2-1 倒数完成准备；
+ * - 分阶段：第一轮先准备，随后 举弓 → 拉满 → 瞄准 → 松手 → 跟随 构成射箭动作过程，
+ *   之后进入「恢复休息」（每箭之间放松调整）再开始下一箭动作过程（不再重复首轮准备）；
  * - 组间休息：倒计时休息，结束时提示。
  * 只辅助节奏，不记录环数，也不影响训练/统计/计数器口径。
  */
@@ -14,12 +15,21 @@ export type RhythmPhasePresetId = 'fast' | 'standard' | 'steady' | 'custom'
 export type RhythmRestPresetId = 'one' | 'two' | 'three' | 'custom'
 
 export type RhythmPhaseId = 'prepare' | 'draw' | 'full' | 'aim' | 'release' | 'follow'
-/** 六个射箭阶段之外，一轮结束后插入的箭间缓和阶段。 */
+/** 射箭动作过程结束后、下一箭之前的恢复休息阶段。 */
 export type RhythmBetweenId = 'between'
 export type RhythmStageId = RhythmPhaseId | RhythmBetweenId
-export type RhythmStageKind = 'phase' | 'between'
+/** prepare：首轮准备；action：射箭动作过程；between：恢复休息。 */
+export type RhythmStageKind = 'prepare' | 'action' | 'between'
 
-export type RhythmCueKind = 'countdown' | 'beat' | 'phase' | 'release' | 'rest' | 'warn' | 'finish'
+export type RhythmCueKind =
+  | 'countdown'
+  | 'beat'
+  | 'tick'
+  | 'phase'
+  | 'release'
+  | 'rest'
+  | 'warn'
+  | 'finish'
 
 export interface RhythmIntervalPreset {
   id: Exclude<RhythmIntervalPresetId, 'custom'>
@@ -59,6 +69,8 @@ export interface RhythmCycleTimelineItem {
   seconds: number
   startMs: number
   endMs: number
+  /** 仅第一轮出现的阶段（例如准备）；后续循环会跳过。 */
+  firstOnly?: boolean
 }
 
 export interface RhythmPhasePosition {
@@ -73,6 +85,16 @@ export interface RhythmPhasePosition {
   cycleRemainingMs: number
 }
 
+export interface RhythmIntervalPosition {
+  /** action：射箭动作过程；between：恢复休息。 */
+  kind: 'action' | 'between'
+  cycle: number
+  elapsedMs: number
+  durationMs: number
+  remainingMs: number
+  cycleRemainingMs: number
+}
+
 export interface RhythmSettings {
   mode: RhythmMode
   intervalPresetId: RhythmIntervalPresetId
@@ -80,7 +102,7 @@ export interface RhythmSettings {
   phasePresetId: RhythmPhasePresetId
   /** 六个阶段各自的秒数，顺序与 RHYTHM_PHASE_DEFS 一致。 */
   phaseSeconds: number[]
-  /** 每箭完成后、下一箭准备前的箭间缓和秒数（0 表示直接衔接）。 */
+  /** 每箭动作过程结束后的恢复休息秒数（0 表示直接衔接下一箭）。 */
   betweenSec: number
   restPresetId: RhythmRestPresetId
   restSec: number
@@ -122,7 +144,7 @@ export const RHYTHM_PHASE_DEFS: RhythmPhaseDefinition[] = [
 
 export const RHYTHM_BETWEEN_DEF: { id: RhythmBetweenId; name: string } = {
   id: 'between',
-  name: '箭间缓和',
+  name: '恢复休息',
 }
 
 export const RHYTHM_INTERVAL_MIN = 3
@@ -131,7 +153,7 @@ export const RHYTHM_PHASE_SECOND_MIN = 1
 export const RHYTHM_PHASE_SECOND_MAX = 15
 export const RHYTHM_BETWEEN_DEFAULT_SEC = 6
 export const RHYTHM_BETWEEN_MIN = 0
-export const RHYTHM_BETWEEN_MAX = 30
+export const RHYTHM_BETWEEN_MAX = 60
 export const RHYTHM_REST_MIN = 15
 export const RHYTHM_REST_MAX = 600
 /** 固定节拍与分阶段开始前的 3-2-1 倒数时长。 */
@@ -397,17 +419,34 @@ export function setRhythmSoundEnabled(settings: RhythmSettings, enabled: boolean
   return { ...settings, soundEnabled: next }
 }
 
-/** 六个阶段（已按当前设置规整秒数）的总时长（秒）。 */
+/** 六个阶段（已按当前设置规整秒数）的总时长（秒），含首轮准备。 */
 export function getRhythmPhaseTotalSeconds(phaseSeconds: unknown): number {
   return normalizeRhythmPhaseSeconds(phaseSeconds).reduce((sum, value) => sum + value, 0)
 }
 
-/** 一轮分阶段节奏的总时长（秒），包含六个射箭阶段与箭间缓和。 */
+/** 射箭动作过程（不含首轮准备与恢复休息）的总时长（秒）。 */
+export function getRhythmActionTotalSeconds(phaseSeconds: unknown): number {
+  return normalizeRhythmPhaseSeconds(phaseSeconds)
+    .slice(1)
+    .reduce((sum, value) => sum + value, 0)
+}
+
+/** 首轮分阶段节奏总时长（秒）：准备 + 射箭动作过程 + 恢复休息。 */
 export function getRhythmCycleTotalSeconds(phaseSeconds: unknown, betweenSec: unknown): number {
   return getRhythmPhaseTotalSeconds(phaseSeconds) + normalizeRhythmBetweenSeconds(betweenSec)
 }
 
-/** 构建六个射箭阶段的时间轴（毫秒），不含箭间缓和。 */
+/** 后续每箭循环总时长（秒）：射箭动作过程 + 恢复休息（不再重复首轮准备）。 */
+export function getRhythmLoopCycleTotalSeconds(phaseSeconds: unknown, betweenSec: unknown): number {
+  return getRhythmActionTotalSeconds(phaseSeconds) + normalizeRhythmBetweenSeconds(betweenSec)
+}
+
+/** 固定节拍模式下每箭完整循环时长（秒）：动作过程 + 恢复休息。 */
+export function getRhythmIntervalCycleTotalSeconds(intervalSec: unknown, betweenSec: unknown): number {
+  return normalizeRhythmIntervalSeconds(intervalSec) + normalizeRhythmBetweenSeconds(betweenSec)
+}
+
+/** 构建六个阶段的时间轴（毫秒），不含恢复休息。 */
 export function buildRhythmPhaseTimeline(phaseSeconds: unknown): RhythmPhaseTimelineItem[] {
   const seconds = normalizeRhythmPhaseSeconds(phaseSeconds)
   let cursorMs = 0
@@ -425,16 +464,20 @@ export function buildRhythmPhaseTimeline(phaseSeconds: unknown): RhythmPhaseTime
   })
 }
 
-/** 构建完整一轮分阶段节奏时间轴（毫秒）：六个射箭阶段 + 箭间缓和（>0 秒时附加）。 */
+/**
+ * 构建分阶段节奏时间轴（毫秒）：首轮准备 + 五个动作阶段 + 恢复休息（>0 秒时附加）。
+ * 准备阶段带 firstOnly 标记，后续循环不再重复。
+ */
 export function buildRhythmCycleTimeline(
   phaseSeconds: unknown,
   betweenSec: unknown,
 ): RhythmCycleTimelineItem[] {
   const phases = buildRhythmPhaseTimeline(phaseSeconds)
-  const items: RhythmCycleTimelineItem[] = phases.map((phase) => ({
-    ...phase,
-    kind: 'phase' as const,
-  }))
+  const items: RhythmCycleTimelineItem[] = phases.map((phase, index) =>
+    index === 0
+      ? { ...phase, kind: 'prepare' as const, firstOnly: true }
+      : { ...phase, kind: 'action' as const },
+  )
   const between = normalizeRhythmBetweenSeconds(betweenSec)
   if (between > 0) {
     const cursorMs = phases.length ? phases[phases.length - 1].endMs : 0
@@ -451,29 +494,68 @@ export function buildRhythmCycleTimeline(
   return items
 }
 
-/** 根据已运行毫秒数定位当前阶段；超出总时长时自动进入下一轮循环。 */
-export function locateRhythmPhase(timeline: RhythmCycleTimelineItem[], elapsedMs: number): RhythmPhasePosition {
-  const totalMs = timeline.length ? timeline[timeline.length - 1].endMs : 0
-  if (totalMs <= 0) {
-    return {
-      index: 0,
-      id: RHYTHM_PHASE_DEFS[0].id,
-      name: RHYTHM_PHASE_DEFS[0].name,
-      kind: 'phase',
-      cycle: 0,
-      elapsedMs: 0,
-      durationMs: 1,
-      remainingMs: 1,
-      cycleRemainingMs: 0,
-    }
+/**
+ * 根据已运行毫秒数定位当前阶段：
+ * 首轮走完整时间轴（含准备），之后每个循环跳过 firstOnly 阶段，直接 动作过程 → 恢复休息。
+ */
+export function locateRhythmPhase(
+  timeline: RhythmCycleTimelineItem[],
+  elapsedMs: number,
+): RhythmPhasePosition {
+  const fallback: RhythmPhasePosition = {
+    index: 0,
+    id: RHYTHM_PHASE_DEFS[0].id,
+    name: RHYTHM_PHASE_DEFS[0].name,
+    kind: 'prepare',
+    cycle: 0,
+    elapsedMs: 0,
+    durationMs: 1,
+    remainingMs: 1,
+    cycleRemainingMs: 0,
   }
-  const safeElapsed = typeof elapsedMs === 'number' && Number.isFinite(elapsedMs) ? Math.max(0, elapsedMs) : 0
-  const cycle = Math.floor(safeElapsed / totalMs)
-  const positionMs = safeElapsed - cycle * totalMs
+  if (!timeline.length) return fallback
+  const firstTotalMs = timeline[timeline.length - 1].endMs
+  if (firstTotalMs <= 0) return fallback
+
+  const loopSource = timeline.filter((item) => !item.firstOnly)
+  const source = loopSource.length ? loopSource : timeline
+  let loopCursorMs = 0
+  const loopStages: RhythmCycleTimelineItem[] = source.map((item) => {
+    const durationMs = item.endMs - item.startMs
+    const normalized: RhythmCycleTimelineItem = {
+      ...item,
+      startMs: loopCursorMs,
+      endMs: loopCursorMs + durationMs,
+    }
+    loopCursorMs += durationMs
+    return normalized
+  })
+  if (loopCursorMs <= 0) return fallback
+
+  const safeElapsed =
+    typeof elapsedMs === 'number' && Number.isFinite(elapsedMs) ? Math.max(0, elapsedMs) : 0
+  let cycle: number
+  let positionMs: number
+  let totalMs: number
+  let stages: RhythmCycleTimelineItem[]
+  if (safeElapsed < firstTotalMs) {
+    cycle = 0
+    positionMs = safeElapsed
+    totalMs = firstTotalMs
+    stages = timeline
+  } else {
+    const offsetMs = safeElapsed - firstTotalMs
+    const loopIndex = Math.floor(offsetMs / loopCursorMs)
+    cycle = 1 + loopIndex
+    positionMs = offsetMs - loopIndex * loopCursorMs
+    totalMs = loopCursorMs
+    stages = loopStages
+  }
+
   const stage =
-    timeline.find((item) => positionMs >= item.startMs && positionMs < item.endMs) ??
-    timeline[timeline.length - 1]
-  const durationMs = stage.endMs - stage.startMs
+    stages.find((item) => positionMs >= item.startMs && positionMs < item.endMs) ??
+    stages[stages.length - 1]
+  const durationMs = Math.max(1, stage.endMs - stage.startMs)
   return {
     index: stage.index,
     id: stage.id,
@@ -487,7 +569,42 @@ export function locateRhythmPhase(timeline: RhythmCycleTimelineItem[], elapsedMs
   }
 }
 
-/** 松手阶段用更明显的双提示音，箭间缓和使用柔和的放松提示音，其余阶段用普通阶段提示音。 */
+/** 根据已运行毫秒数定位固定节拍模式当前处于动作过程还是恢复休息。 */
+export function locateRhythmInterval(
+  intervalSec: unknown,
+  betweenSec: unknown,
+  elapsedMs: number,
+): RhythmIntervalPosition {
+  const interval = normalizeRhythmIntervalSeconds(intervalSec)
+  const between = normalizeRhythmBetweenSeconds(betweenSec)
+  const actionMs = interval * 1000
+  const restMs = between * 1000
+  const totalMs = actionMs + restMs
+  const safeElapsed =
+    typeof elapsedMs === 'number' && Number.isFinite(elapsedMs) ? Math.max(0, elapsedMs) : 0
+  const cycle = Math.floor(safeElapsed / totalMs)
+  const positionMs = safeElapsed - cycle * totalMs
+  if (positionMs < actionMs) {
+    return {
+      kind: 'action',
+      cycle,
+      elapsedMs: positionMs,
+      durationMs: actionMs,
+      remainingMs: Math.max(0, actionMs - positionMs),
+      cycleRemainingMs: Math.max(0, totalMs - positionMs),
+    }
+  }
+  return {
+    kind: 'between',
+    cycle,
+    elapsedMs: positionMs - actionMs,
+    durationMs: Math.max(1, restMs),
+    remainingMs: Math.max(0, totalMs - positionMs),
+    cycleRemainingMs: Math.max(0, totalMs - positionMs),
+  }
+}
+
+/** 松手阶段用更明显的双提示音，恢复休息用柔和的放松提示音，其余阶段用普通阶段提示音。 */
 export function getRhythmPhaseCue(phaseId: RhythmStageId | string): RhythmCueKind {
   if (phaseId === 'release') return 'release'
   if (phaseId === 'between') return 'rest'
@@ -505,10 +622,14 @@ export function formatRhythmClock(totalSeconds: number): string {
 /** 首页入口与节奏页共用的方案摘要（不含“不计环数”后缀）。 */
 export function describeRhythmSettings(settings: RhythmSettings): string {
   if (settings.mode === 'interval') {
+    const between = normalizeRhythmBetweenSeconds(settings.betweenSec)
+    if (between > 0) {
+      return `固定节拍 · 动作 ${settings.intervalSec} 秒 / 恢复 ${between} 秒`
+    }
     return `固定节拍 · 每 ${settings.intervalSec} 秒一拍`
   }
   if (settings.mode === 'phases') {
-    return `分阶段节奏 · 一轮 ${getRhythmCycleTotalSeconds(settings.phaseSeconds, settings.betweenSec)} 秒`
+    return `分阶段节奏 · 每箭 ${getRhythmLoopCycleTotalSeconds(settings.phaseSeconds, settings.betweenSec)} 秒`
   }
   return `组间休息 · ${formatRhythmClock(settings.restSec)}`
 }

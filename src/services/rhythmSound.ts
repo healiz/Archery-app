@@ -14,6 +14,7 @@ interface CueTone {
 const CUE_TONES: Record<RhythmCueKind, CueTone[]> = {
   countdown: [{ freq: 880, ms: 150, gain: 0.26 }],
   beat: [{ freq: 960, ms: 130, gain: 0.2 }],
+  tick: [{ freq: 1040, ms: 48, gain: 0.11 }],
   phase: [{ freq: 680, ms: 100, gain: 0.16 }],
   release: [
     { freq: 940, ms: 75, gain: 0.17 },
@@ -37,6 +38,7 @@ const CUE_TONES: Record<RhythmCueKind, CueTone[]> = {
 const MP3_REPEATS: Record<RhythmCueKind, number> = {
   countdown: 1,
   beat: 1,
+  tick: 1,
   phase: 1,
   release: 2,
   rest: 2,

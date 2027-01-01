@@ -505,22 +505,22 @@ step('Rhythm training tool')
 // ============================================================================
 ok((await txt('.rhythm-card .tool-title')) === '节奏训练', 'home rhythm entry shown')
 ok(
-  (await txt('.rhythm-card .tool-desc')) === '固定节拍 · 每 12 秒一拍 · 不计环数',
+  (await txt('.rhythm-card .tool-desc')) === '固定节拍 · 动作 12 秒 / 恢复 6 秒 · 不计环数',
   'rhythm entry describes current plan without rings',
 )
 await page.locator('.rhythm-card').click()
 await page.waitForSelector('.rhythm-page')
 ok((await txt('.rhythm-page .topbar-title')) === '节奏训练', 'rhythm page title')
-ok((await txt('.rhythm-config-title')) === '每箭间隔', 'rhythm interval config shown by default')
+ok((await txt('.rhythm-config-title')) === '每箭动作', 'rhythm interval config shown by default')
 ok((await texts('.rhythm-mode-tab')).join('|') === '固定节拍|分阶段|组间休息', 'rhythm offers three modes')
-ok((await txt('.rhythm-plan-summary')) === '固定节拍 · 每 12 秒一拍', 'rhythm plan summary matches default')
-ok((await txt('.rhythm-ring-value')) === '12', 'rhythm idle monitor shows configured seconds')
+ok((await txt('.rhythm-plan-summary')) === '固定节拍 · 动作 12 秒 / 恢复 6 秒', 'rhythm plan summary matches default')
+ok((await txt('.rhythm-ring-value')) === '18', 'rhythm idle monitor shows full action + recovery cycle')
 ok((await txt('.rhythm-status-pill')) === '待开始', 'rhythm idle status shown')
 
-// Interval mode: presets + custom + 3-2-1 countdown / pause / resume / end
+// Interval mode: presets + custom + per-second cycle with recovery rest + pause / resume / end
 await page.locator('.rhythm-preset-chip').filter({ hasText: '快' }).first().click()
 await page.waitForTimeout(80)
-ok((await txt('.rhythm-ring-value')) === '8', 'rhythm quick interval preset updates monitor')
+ok((await txt('.rhythm-ring-value')) === '14', 'rhythm quick interval preset updates full cycle monitor')
 await page.locator('.rhythm-preset-chip').filter({ hasText: '自定义' }).first().click()
 await page.waitForTimeout(80)
 ok((await page.locator('.rhythm-custom-row input').count()) === 1, 'rhythm custom interval input shown')
@@ -528,8 +528,18 @@ const rhythmIntervalInput = page.locator('.rhythm-custom-row input')
 await rhythmIntervalInput.fill('30')
 await rhythmIntervalInput.blur()
 await page.waitForTimeout(100)
-ok((await txt('.rhythm-ring-value')) === '30', 'rhythm custom interval commits changed seconds')
-ok((await txt('.rhythm-plan-summary')) === '固定节拍 · 每 30 秒一拍', 'rhythm plan summary reflects custom interval')
+ok((await txt('.rhythm-ring-value')) === '36', 'rhythm custom interval commits changed seconds')
+ok((await txt('.rhythm-plan-summary')) === '固定节拍 · 动作 30 秒 / 恢复 6 秒', 'rhythm plan summary reflects custom interval')
+const rhythmBetweenInput = page.locator('.rhythm-between-input input')
+await rhythmBetweenInput.fill('1')
+await rhythmBetweenInput.blur()
+await page.waitForTimeout(100)
+ok((await rhythmBetweenInput.inputValue()) === '1', 'rhythm recovery rest input commits changed seconds')
+ok((await txt('.rhythm-ring-value')) === '31', 'rhythm recovery rest updates full cycle monitor')
+await rhythmIntervalInput.fill('3')
+await rhythmIntervalInput.blur()
+await page.waitForTimeout(100)
+ok((await txt('.rhythm-ring-value')) === '4', 'rhythm short interval and recovery cycle set for live run')
 
 await page.locator('.rhythm-primary-btn').click()
 await page.waitForTimeout(120)
@@ -544,48 +554,112 @@ await page.waitForTimeout(100)
 ok((await txt('.rhythm-status-pill')) === '倒数准备', 'rhythm resume returns to countdown')
 ok((await txt('.rhythm-primary-btn')) === '暂停', 'rhythm primary button shows pause while active')
 ok((await txt('.rhythm-secondary-btn')) === '结束', 'rhythm secondary button ends session')
+await page.waitForFunction(
+  () => (document.querySelector('.rhythm-status-pill')?.textContent || '').includes('进行中'),
+  undefined,
+  { timeout: 6000 },
+)
+await page.waitForFunction(
+  () => (document.querySelector('.rhythm-ring-label')?.textContent || '').includes('动作过程'),
+  undefined,
+  { timeout: 3000 },
+)
+ok((await txt('.rhythm-ring-label')) === '动作过程', 'rhythm interval run enters shooting action')
+ok(
+  (await page.locator('.rhythm-interval-strip .rhythm-stage-chip.is-active').innerText()).includes('动作过程'),
+  'rhythm interval strip highlights action stage',
+)
+await page.waitForFunction(
+  () => (document.querySelector('.rhythm-ring-label')?.textContent || '').includes('恢复休息'),
+  undefined,
+  { timeout: 5000 },
+)
+ok((await txt('.rhythm-ring-label')) === '恢复休息', 'rhythm interval run enters recovery rest after action')
+ok(
+  (await page.locator('.rhythm-interval-strip .rhythm-stage-chip.is-between.is-active').count()) === 1,
+  'rhythm interval strip highlights recovery rest stage',
+)
+await page.waitForFunction(
+  () => (document.querySelector('.rhythm-ring-label')?.textContent || '').includes('动作过程'),
+  undefined,
+  { timeout: 4000 },
+)
+ok((await txt('.rhythm-ring-label')) === '动作过程', 'rhythm interval loops back to next action')
 await page.locator('.rhythm-secondary-btn').click()
 await page.waitForTimeout(100)
 ok((await txt('.rhythm-status-pill')) === '待开始', 'rhythm end returns to idle')
+await rhythmIntervalInput.fill('30')
+await rhythmIntervalInput.blur()
+await page.waitForTimeout(80)
+await rhythmBetweenInput.fill('6')
+await rhythmBetweenInput.blur()
+await page.waitForTimeout(100)
+ok((await txt('.rhythm-ring-value')) === '36', 'rhythm interval settings restore for later checks')
 
-// Phases mode: presets + custom stage editor
+// Phases mode: presets + custom stage editor, first-round prepare only, recovery rest
 await page.locator('.rhythm-mode-tab').filter({ hasText: '分阶段' }).click()
 await page.waitForTimeout(100)
 ok((await txt('.rhythm-config-title')) === '阶段节奏', 'rhythm phases config shown')
-ok((await txt('.rhythm-ring-value')) === '20', 'rhythm phases idle monitor includes between-arrow buffer')
-ok((await txt('.rhythm-between-value')) === '6秒', 'rhythm between-arrow buffer defaults to 6 seconds')
+ok((await txt('.rhythm-ring-value')) === '17', 'rhythm phases idle monitor shows per-arrow loop cycle')
+ok((await page.locator('.rhythm-between-input input').inputValue()) === '6', 'rhythm recovery rest defaults to 6 seconds')
+ok((await txt('.rhythm-config-note')) === '首轮 20 秒（含准备 3 秒）· 之后每箭 17 秒', 'rhythm phases config note separates first round and loop')
 const rhythmPhasePresetLabels = await texts('.rhythm-phase-pill-name')
 ok(
-  rhythmPhasePresetLabels.join('|') === '准备|举弓|拉满|瞄准|松手|跟随',
-  'rhythm phases preview lists six stages in order',
+  rhythmPhasePresetLabels.join('|') === '准备·首轮|举弓|拉满|瞄准|松手|跟随',
+  'rhythm phases preview lists six stages and marks first-only prepare',
 )
 await page.locator('.rhythm-preset-chip').filter({ hasText: '快节奏' }).first().click()
 await page.waitForTimeout(80)
-ok((await txt('.rhythm-ring-value')) === '15', 'rhythm fast phase preset updates total seconds including buffer')
+ok((await txt('.rhythm-ring-value')) === '13', 'rhythm fast phase preset updates loop seconds including recovery')
+ok((await txt('.rhythm-config-note')) === '首轮 15 秒（含准备 2 秒）· 之后每箭 13 秒', 'rhythm fast preset first round includes prepare')
 await page.locator('.rhythm-preset-chip').filter({ hasText: '自定义' }).first().click()
 await page.waitForTimeout(80)
 ok((await page.locator('.rhythm-phase-edit-row').count()) === 6, 'rhythm custom phase editor lists six rows')
 const firstPhaseRow = page.locator('.rhythm-phase-edit-row').first()
+const secondPhaseRow = page.locator('.rhythm-phase-edit-row').nth(1)
+ok((await firstPhaseRow.locator('.rhythm-phase-edit-tag').innerText()) === '首轮', 'rhythm first prepare stage is tagged first-only')
 await firstPhaseRow.locator('.rhythm-mini-btn').last().click()
 await page.waitForTimeout(80)
-ok((await firstPhaseRow.locator('.rhythm-phase-edit-sec').innerText()).includes('3 秒'), 'rhythm phase stepper increments stage seconds')
-ok((await txt('.rhythm-ring-value')) === '16', 'rhythm phase total updates after stepper')
-await page.locator('.rhythm-between-row .rhythm-step-btn').last().click()
+ok((await firstPhaseRow.locator('.rhythm-phase-edit-sec').innerText()).includes('3 秒'), 'rhythm phase stepper increments prepare seconds')
+ok((await txt('.rhythm-ring-value')) === '13', 'rhythm prepare edit only affects first round, not loop total')
+ok((await txt('.rhythm-config-note')) === '首轮 16 秒（含准备 3 秒）· 之后每箭 13 秒', 'rhythm first-round total reflects prepare edit')
+await secondPhaseRow.locator('.rhythm-mini-btn').last().click()
 await page.waitForTimeout(80)
-ok((await txt('.rhythm-between-value')) === '7秒', 'rhythm between-arrow stepper increments buffer')
-ok((await txt('.rhythm-ring-value')) === '17', 'rhythm between-arrow buffer adds to total cycle')
+ok((await secondPhaseRow.locator('.rhythm-phase-edit-sec').innerText()).includes('2 秒'), 'rhythm phase stepper increments draw seconds')
+ok((await txt('.rhythm-ring-value')) === '14', 'rhythm loop total updates after action stage edit')
+await page.locator('.rhythm-between-row .rhythm-step-btn').last().click()
+await page.waitForFunction(
+  () => document.querySelector('.rhythm-between-input input')?.value === '7',
+  undefined,
+  { timeout: 2000 },
+)
+ok((await page.locator('.rhythm-between-input input').inputValue()) === '7', 'rhythm recovery rest stepper increments seconds')
+ok((await txt('.rhythm-ring-value')) === '15', 'rhythm recovery rest adds to loop cycle')
 await page.locator('.rhythm-between-row .rhythm-step-btn').first().click()
 await page.waitForTimeout(80)
-ok((await txt('.rhythm-ring-value')) === '16', 'rhythm between-arrow stepper decrements buffer')
+ok((await txt('.rhythm-ring-value')) === '14', 'rhythm recovery rest stepper decrements seconds')
 
 await page.locator('.rhythm-primary-btn').click()
 await page.waitForTimeout(120)
 ok((await txt('.rhythm-status-pill')) === '倒数准备', 'rhythm phases start shows countdown')
-ok((await txt('.rhythm-plan-summary')) === '分阶段节奏 · 一轮 16 秒', 'rhythm phases summary reflects custom stages and buffer')
+ok((await txt('.rhythm-plan-summary')) === '分阶段节奏 · 每箭 14 秒', 'rhythm phases summary reflects per-arrow loop')
 const rhythmStageChips = await texts('.rhythm-stage-chip')
 ok(
-  rhythmStageChips.length === 7 && rhythmStageChips[6].includes('箭间缓和'),
-  'rhythm phase strip appends between-arrow buffer stage',
+  rhythmStageChips.length === 7 &&
+    rhythmStageChips[0].includes('准备') &&
+    rhythmStageChips[0].includes('首轮') &&
+    rhythmStageChips[6].includes('恢复休息'),
+  'rhythm phase strip marks first-only prepare and appends recovery rest',
+)
+await page.waitForFunction(
+  () => (document.querySelector('.rhythm-status-pill')?.textContent || '').includes('进行中'),
+  undefined,
+  { timeout: 6000 },
+)
+ok((await txt('.rhythm-ring-label')) === '准备', 'rhythm phases begin with first-round prepare')
+ok(
+  (await page.locator('.rhythm-stage-chip.is-active .rhythm-stage-name').innerText()) === '准备',
+  'rhythm phase strip highlights first-round prepare',
 )
 await shot('01d-rhythm-phases')
 await page.locator('.rhythm-secondary-btn').click()
@@ -652,7 +726,7 @@ await page.waitForTimeout(200)
 await page.locator('.rhythm-page .topbar-back').click()
 await page.waitForSelector('.home-page')
 ok(
-  (await txt('.rhythm-card .tool-desc')) === '固定节拍 · 每 30 秒一拍 · 不计环数',
+  (await txt('.rhythm-card .tool-desc')) === '固定节拍 · 动作 30 秒 / 恢复 6 秒 · 不计环数',
   'home rhythm entry reflects saved custom plan',
 )
 pass('rhythm training tool verified')
@@ -1250,7 +1324,7 @@ ok((await txt('.topbar-title')) === '临时加练', 'session D started')
 ok((await page.locator('.end-chip').count()) === 6, 'session D has 6 ends')
 await clickKey('9')
 ok((await scoringTotal()) === '9', 'session D total 9')
-await page.locator('.early-btn').click()
+await page.locator('.early-btn:not(.early-btn--danger)').click()
 await waitDialog(/提前结束训练/)
 const earlyMsg = await dialogMessage()
 ok(earlyMsg.includes('还有 6 组未记满'), `early finish message (${earlyMsg})`)
@@ -1272,6 +1346,55 @@ await page.waitForSelector('.history-page .history-card')
 const chipCounts2 = await readHistoryChipCounts()
 ok(chipCounts2['全部'] === 12 && chipCounts2['已完成'] === 10 && chipCounts2['提前结束'] === 2 && chipCounts2['进行中'] === 0, `history counts after import + early finish (${JSON.stringify(chipCounts2)})`)
 pass('early finish flow verified')
+
+// ============================================================================
+step('Abandon scoring: discard local session and keep stats unchanged')
+// ============================================================================
+await page.waitForSelector('.history-page .history-card')
+const historyBeforeAbandon = await page.locator('.history-card').count()
+await tab('首页')
+await page.waitForSelector('.home-page')
+const countedBeforeAbandon = await overviewValue('训练次数')
+const arrowsBeforeAbandon = await overviewValue('累计箭数')
+await page.locator('.hero-btn').click()
+await page.waitForSelector('.new-page .preset-row')
+await page.locator('.dock .btn-primary').click()
+await page.waitForSelector('.scoring-page .keypad')
+const abandonedName = await txt('.topbar-title')
+await clickKey('8')
+ok((await scoringTotal()) === '8', 'abandon test session records one arrow')
+await waitSaved()
+await page.locator('.early-btn--danger').click()
+await waitDialog(/放弃本场记分/)
+const abandonMsg = await dialogMessage()
+ok(abandonMsg.includes('全部清除'), 'abandon dialog explains local score will be cleared')
+ok(abandonMsg.includes('不会进入训练记录'), 'abandon dialog explains exclusion from history and stats')
+ok(abandonMsg.includes('无法撤销'), 'abandon dialog warns action cannot be undone')
+await dialogButton('继续记分')
+await waitDialogClosed()
+ok((await page.locator('.scoring-page .score-card').count()) === 1 && (await scoringTotal()) === '8', 'cancel abandon keeps scoring session')
+await page.locator('.early-btn--danger').click()
+await waitDialog(/放弃本场记分/)
+await shot('21a-abandon-confirm')
+await dialogButton('确认放弃')
+await page.waitForSelector('.home-page')
+ok((await txt('.hero-title')).indexOf('继续这一场') === -1, 'abandoned session no longer offered on home hero')
+ok(
+  (await page.locator('.session-row', { hasText: abandonedName }).count()) === 0,
+  'abandoned session removed from recent sessions',
+)
+ok((await overviewValue('训练次数')) === countedBeforeAbandon, 'abandon keeps counted session total unchanged')
+ok((await overviewValue('累计箭数')) === arrowsBeforeAbandon, 'abandon keeps counted arrows unchanged')
+await tab('记录')
+await page.waitForSelector('.history-page .history-card')
+ok((await page.locator('.history-card').count()) === historyBeforeAbandon, 'abandon keeps history cards unchanged')
+ok(
+  (await page.locator('.history-card', { hasText: abandonedName }).count()) === 0,
+  'abandoned session absent from training history',
+)
+await tab('首页')
+await page.waitForSelector('.home-page')
+pass('abandon scoring discards local session without touching history/stats')
 
 // ============================================================================
 step('Appearance themes (dark / contrast / light) and persistence')
@@ -1623,7 +1746,7 @@ ok(
 )
 await shot('33-scoring-half-ring')
 
-await page.locator('.early-btn').click()
+await page.locator('.early-btn:not(.early-btn--danger)').click()
 await waitDialog(/提前结束训练/)
 await dialogButton('仍然结束')
 await page.waitForSelector('.result-banner--partial')
@@ -1756,7 +1879,11 @@ await page.waitForSelector('.scoring-page .keypad')
 ok((await txt('.topbar-title')) === '线上赛 · 周末 10m 线上挑战赛', 'match scoring topbar identifies online match')
 ok((await txt('.match-mode-banner')).includes('周末 10m 线上挑战赛'), 'match mode banner shows match title')
 ok((await txt('.match-mode-banner')).includes('照片必传'), 'match mode banner shows photo policy')
-ok((await page.locator('.early-row').count()) === 0, 'online match scoring hides early finish')
+ok(
+  (await page.locator('.early-row .early-btn:not(.early-btn--danger)').count()) === 0 &&
+    (await page.locator('.early-row .early-btn--danger').count()) === 1,
+  'online match scoring hides early finish but keeps abandon scoring',
+)
 ok((await txt('.strip-meta')).includes('122cm 全环靶 · 10m · 1 箭/组'), 'match scoring uses locked config')
 
 await clickKeyValue('X')
@@ -2294,6 +2421,22 @@ await page.waitForSelector('.match-page .my-card')
 await page.locator('.my-start-btn').click()
 await page.waitForSelector('.scoring-page .keypad')
 ok((await txt('.match-mode-title')) === '截止一致性短窗赛', 'short-window match scoring page identified')
+
+// 放弃线上赛本机记分：返回比赛详情并保留重新开始记分的入口
+await page.locator('.early-btn--danger').click()
+await waitDialog(/放弃本场记分/)
+const matchAbandonMsg = await dialogMessage()
+ok(matchAbandonMsg.includes('不会提交比赛'), 'match abandon dialog explains score will not be submitted')
+ok(matchAbandonMsg.includes('不会进入训练记录与统计'), 'match abandon dialog explains exclusion from history/stats')
+await dialogButton('确认放弃')
+await waitDialogClosed()
+await page.waitForSelector('.match-page .my-pending-block', { timeout: 10000 })
+ok((await txt('.my-pending-title')) === '尚未提交成绩', 'match abandon returns to pending scorecard')
+ok((await page.locator('.my-start-btn').count()) === 1, 'match abandon allows starting scoring again')
+await page.locator('.my-start-btn').click()
+await page.waitForSelector('.scoring-page .keypad')
+ok((await txt('.match-mode-title')) === '截止一致性短窗赛', 'restarted match scoring keeps same match')
+ok((await scoringTotal()) === '0', 'restarted match scoring starts from zero')
 await clickKeyValue('10')
 await page.waitForSelector('.submit-sheet')
 ok((await txt('.submit-window-value')) === '进行中', 'submit sheet starts in open phase')

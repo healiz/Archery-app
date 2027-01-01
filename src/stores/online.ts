@@ -339,6 +339,7 @@ export const useOnlineStore = defineStore('online', {
     clearSession(code: string): void {
       const link = this.matches[code]
       if (!link || !link.entry) return
+      if (link.entry.sessionId) delete this.sessionLinks[link.entry.sessionId]
       link.entry.sessionId = null
       this.persist()
     },

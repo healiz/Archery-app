@@ -15,7 +15,10 @@ import {
   describeRhythmSettings,
   formatRhythmClock,
   getRhythmCycleTotalSeconds,
+  getRhythmIntervalCycleTotalSeconds,
+  getRhythmLoopCycleTotalSeconds,
   getRhythmPhaseCue,
+  locateRhythmInterval,
   locateRhythmPhase,
   type RhythmCueKind,
   type RhythmIntervalPresetId,
@@ -39,6 +42,7 @@ const TICK_MS = 100
 const HAPTIC_PATTERNS: Record<RhythmCueKind, number | number[]> = {
   countdown: 8,
   beat: 20,
+  tick: 0,
   phase: 10,
   release: [12, 40, 12],
   rest: [10, 45, 10],
@@ -57,6 +61,7 @@ const countdownElapsedMs = ref(0)
 const autoPaused = ref(false)
 const flashKey = ref(0)
 const intervalInput = ref(String(rhythmStore.intervalSec))
+const betweenInput = ref(String(rhythmStore.betweenSec))
 const restInput = ref(String(rhythmStore.restSec))
 
 let tickHandle: ReturnType<typeof setInterval> | null = null
@@ -65,9 +70,11 @@ let segmentBaseMs = 0
 let countdownStartMs = 0
 let countdownBaseMs = 0
 let lastCountdownDigit = RHYTHM_COUNTDOWN_SEC
-let nextBeatAtMs = 0
+let lastIntervalSecond = 0
 let lastPhaseCycle = 0
 let lastPhaseIndex = 0
+let lastPhaseSecond = 0
+let lastRestTickSecond = 0
 let restWarned = false
 let pageShown = false
 let visibilityAttached = false
@@ -85,6 +92,7 @@ function clamp01(value: number): number {
 
 function syncInputs() {
   intervalInput.value = String(rhythmStore.intervalSec)
+  betweenInput.value = String(rhythmStore.betweenSec)
   restInput.value = String(rhythmStore.restSec)
 }
 
@@ -102,7 +110,8 @@ function startTicker() {
 
 function fireCue(kind: RhythmCueKind) {
   playRhythmCue(kind, rhythmStore.soundEnabled)
-  triggerHaptic(settingsStore.haptics, HAPTIC_PATTERNS[kind])
+  // 每秒滴答只给声音提示，不逐秒震动，避免长时间训练产生干扰。
+  if (kind !== 'tick') triggerHaptic(settingsStore.haptics, HAPTIC_PATTERNS[kind])
   flashKey.value += 1
 }
 
@@ -154,6 +163,13 @@ watch(
 )
 
 watch(
+  () => rhythmStore.betweenSec,
+  (value) => {
+    if (status.value === 'idle') betweenInput.value = String(value)
+  },
+)
+
+watch(
   () => rhythmStore.restSec,
   (value) => {
     if (status.value === 'idle') restInput.value = String(value)
@@ -174,13 +190,20 @@ const settingsSnapshot = computed<RhythmSettings>(() => ({
 }))
 const planSummary = computed(() => describeRhythmSettings(settingsSnapshot.value))
 const phaseTimeline = computed(() => buildRhythmPhaseTimeline(rhythmStore.phaseSeconds))
+const actionPhases = computed(() => phaseTimeline.value.filter((phase) => phase.id !== 'prepare'))
+const prepareSec = computed(() => phaseTimeline.value[0]?.seconds ?? 3)
 const cycleTimeline = computed(() =>
   buildRhythmCycleTimeline(rhythmStore.phaseSeconds, rhythmStore.betweenSec),
 )
-const totalCycleSec = computed(() =>
+const firstCycleSec = computed(() =>
   getRhythmCycleTotalSeconds(rhythmStore.phaseSeconds, rhythmStore.betweenSec),
 )
-const intervalDurationMs = computed(() => rhythmStore.intervalSec * 1000)
+const loopCycleSec = computed(() =>
+  getRhythmLoopCycleTotalSeconds(rhythmStore.phaseSeconds, rhythmStore.betweenSec),
+)
+const intervalCycleSec = computed(() =>
+  getRhythmIntervalCycleTotalSeconds(rhythmStore.intervalSec, rhythmStore.betweenSec),
+)
 const restDurationMs = computed(() => rhythmStore.restSec * 1000)
 
 const isIdle = computed(() => status.value === 'idle')
@@ -189,20 +212,16 @@ const isCountdownView = computed(
 )
 
 const activePhasePosition = computed(() => locateRhythmPhase(cycleTimeline.value, elapsedMs.value))
+const intervalPosition = computed(() =>
+  locateRhythmInterval(rhythmStore.intervalSec, rhythmStore.betweenSec, elapsedMs.value),
+)
 
 const countdownRemainingMs = computed(() =>
   Math.max(0, COUNTDOWN_MS - Math.min(COUNTDOWN_MS, countdownElapsedMs.value)),
 )
-const intervalRemainingMs = computed(() => {
-  const duration = intervalDurationMs.value
-  if (duration <= 0) return 0
-  const position = ((elapsedMs.value % duration) + duration) % duration
-  return Math.max(0, duration - position)
-})
 const restRemainingMs = computed(() =>
   Math.max(0, restDurationMs.value - Math.min(elapsedMs.value, restDurationMs.value)),
 )
-const beatIndex = computed(() => Math.floor(elapsedMs.value / intervalDurationMs.value) + 1)
 
 const statusBadge = computed(() => {
   if (status.value === 'idle') return '待开始'
@@ -221,13 +240,14 @@ const statusTone = computed(() => {
 
 const centerLabel = computed(() => {
   if (status.value === 'idle') {
-    if (mode.value === 'interval') return '每箭间隔'
-    if (mode.value === 'phases') return '一轮循环'
+    if (mode.value === 'interval' || mode.value === 'phases') return '每箭循环'
     return '休息时长'
   }
   if (isCountdownView.value) return '准备开始'
   if (status.value === 'finished') return '休息结束'
-  if (mode.value === 'interval') return '下一拍'
+  if (mode.value === 'interval') {
+    return intervalPosition.value.kind === 'between' ? '恢复休息' : '动作过程'
+  }
   if (mode.value === 'phases') return activePhasePosition.value.name
   return '休息剩余'
 })
@@ -236,15 +256,15 @@ const isClockValue = computed(() => mode.value === 'rest')
 
 const centerValue = computed(() => {
   if (status.value === 'idle') {
-    if (mode.value === 'interval') return String(rhythmStore.intervalSec)
-    if (mode.value === 'phases') return String(totalCycleSec.value)
+    if (mode.value === 'interval') return String(intervalCycleSec.value)
+    if (mode.value === 'phases') return String(loopCycleSec.value)
     return formatRhythmClock(rhythmStore.restSec)
   }
   if (isCountdownView.value) {
     return String(Math.max(1, Math.ceil(countdownRemainingMs.value / 1000)))
   }
   if (mode.value === 'interval') {
-    return String(Math.max(1, Math.ceil(intervalRemainingMs.value / 1000)))
+    return String(Math.max(1, Math.ceil(intervalPosition.value.remainingMs / 1000)))
   }
   if (mode.value === 'phases') {
     return String(Math.max(1, Math.ceil(activePhasePosition.value.remainingMs / 1000)))
@@ -267,7 +287,8 @@ const ringProgress = computed(() => {
     return clamp01(restRemainingMs.value / restDurationMs.value)
   }
   if (mode.value === 'interval') {
-    return clamp01(intervalRemainingMs.value / intervalDurationMs.value)
+    const stage = intervalPosition.value
+    return clamp01(stage.remainingMs / Math.max(1, stage.durationMs))
   }
   const stage = activePhasePosition.value
   return clamp01(stage.remainingMs / Math.max(1, stage.durationMs))
@@ -280,45 +301,76 @@ const ringStyle = computed(() => {
   }
 })
 
+function actionStageOrdinal(stageId: string): number {
+  const index = actionPhases.value.findIndex((phase) => phase.id === stageId)
+  return index >= 0 ? index + 1 : 1
+}
+
+function remainingSecondsText(ms: number): string {
+  return String(Math.max(1, Math.ceil(ms / 1000)))
+}
+
 const monitorDetail = computed(() => {
   if (status.value === 'idle') {
     if (mode.value === 'interval') {
-      return `3-2-1 倒数后开始，每 ${rhythmStore.intervalSec} 秒提示一拍`
+      return rhythmStore.betweenSec > 0
+        ? `3-2-1 倒数准备 → 动作过程 ${rhythmStore.intervalSec} 秒（逐秒提示）→ 恢复休息 ${rhythmStore.betweenSec} 秒`
+        : `3-2-1 倒数准备 → 动作过程 ${rhythmStore.intervalSec} 秒（逐秒提示）`
     }
     if (mode.value === 'phases') {
-      return '准备 → 举弓 → 拉满 → 瞄准 → 松手 → 跟随 → 箭间缓和，循环进行'
+      return `首轮准备 ${prepareSec.value} 秒 → 射箭动作（举弓→拉满→瞄准→松手→跟随）→ 恢复休息 ${rhythmStore.betweenSec} 秒；之后每箭循环动作与恢复`
     }
     return `倒计时休息，结束前 ${RHYTHM_REST_WARN_SEC} 秒提醒`
   }
-  if (isCountdownView.value) return '3-2-1 倒数后开始'
+  if (isCountdownView.value) return '3-2-1 倒数准备后开始'
   if (status.value === 'finished') return '可以开始下一组了'
   if (status.value === 'paused') {
     return autoPaused.value ? '切到后台已自动暂停，点「继续」接着练' : '已暂停，点「继续」接着练'
   }
   if (mode.value === 'interval') {
-    return `第 ${beatIndex.value} 拍 · 每 ${rhythmStore.intervalSec} 秒一拍`
+    const position = intervalPosition.value
+    if (position.kind === 'between') {
+      return `第 ${position.cycle + 1} 箭完成 · 恢复休息，${remainingSecondsText(
+        position.remainingMs,
+      )} 秒后开始下一箭动作`
+    }
+    return `第 ${position.cycle + 1} 箭 · 动作过程 ${rhythmStore.intervalSec} 秒 · 逐秒提示，还剩 ${remainingSecondsText(
+      position.remainingMs,
+    )} 秒`
   }
   if (mode.value === 'phases') {
     const position = activePhasePosition.value
-    if (position.kind === 'between') {
-      return `第 ${position.cycle + 1} 箭完成 · 放松调整，${Math.max(
-        1,
-        Math.ceil(position.remainingMs / 1000),
-      )} 秒后进入下一箭准备`
+    if (position.kind === 'prepare') {
+      return `第一轮准备 · ${remainingSecondsText(position.remainingMs)} 秒后开始射箭动作`
     }
-    return `第 ${position.cycle + 1} 箭 · 第 ${position.index + 1} / ${phaseTimeline.value.length} 阶段 · 本轮还剩 ${Math.ceil(
-      position.cycleRemainingMs / 1000,
-    )} 秒`
+    if (position.kind === 'between') {
+      return `第 ${position.cycle + 1} 箭完成 · 恢复休息，${remainingSecondsText(
+        position.remainingMs,
+      )} 秒后开始下一箭动作`
+    }
+    return `第 ${position.cycle + 1} 箭 · 动作过程 ${actionStageOrdinal(position.id)} / ${
+      actionPhases.value.length
+    } · ${position.name} · 还剩 ${remainingSecondsText(position.remainingMs)} 秒`
   }
   return `已休息 ${formatRhythmClock(Math.floor(elapsedMs.value / 1000))} · 结束前 ${RHYTHM_REST_WARN_SEC} 秒提醒`
 })
 
+const showMonitorInterval = computed(
+  () => mode.value === 'interval' && status.value !== 'idle' && !isCountdownView.value,
+)
 const showMonitorPhases = computed(() => mode.value === 'phases' && status.value !== 'idle')
 const highlightStageId = computed(() => {
   if (mode.value !== 'phases') return ''
   if (status.value === 'idle' || isCountdownView.value) return ''
   return activePhasePosition.value.id
 })
+const phasePrepareSkipped = computed(
+  () =>
+    mode.value === 'phases' &&
+    status.value !== 'idle' &&
+    !isCountdownView.value &&
+    activePhasePosition.value.cycle > 0,
+)
 
 const primaryLabel = computed(() => {
   if (status.value === 'idle') return mode.value === 'rest' ? '开始休息' : '开始倒数'
@@ -330,15 +382,17 @@ const primaryLabel = computed(() => {
 const secondaryLabel = computed(() => (status.value === 'finished' ? '返回设置' : '结束'))
 
 const configTitle = computed(() => {
-  if (mode.value === 'interval') return '每箭间隔'
+  if (mode.value === 'interval') return '每箭动作'
   if (mode.value === 'phases') return '阶段节奏'
   return '休息时长'
 })
 
 const configNote = computed(() => {
-  if (mode.value === 'interval') return `当前每 ${rhythmStore.intervalSec} 秒一拍`
+  if (mode.value === 'interval') {
+    return `动作 ${rhythmStore.intervalSec} 秒 + 恢复 ${rhythmStore.betweenSec} 秒 = 每箭 ${intervalCycleSec.value} 秒`
+  }
   if (mode.value === 'phases') {
-    return `一轮 ${totalCycleSec.value} 秒（含箭间 ${rhythmStore.betweenSec} 秒）`
+    return `首轮 ${firstCycleSec.value} 秒（含准备 ${prepareSec.value} 秒）· 之后每箭 ${loopCycleSec.value} 秒`
   }
   return `当前 ${formatRhythmClock(rhythmStore.restSec)}`
 })
@@ -421,9 +475,24 @@ function adjustPhase(index: number, delta: number) {
   triggerHaptic(settingsStore.haptics, 6)
 }
 
+function onBetweenInput(event: Event) {
+  betweenInput.value = readInputValue(event).replace(/\D/g, '').slice(0, 2)
+}
+
+function commitBetweenInput() {
+  const digits = betweenInput.value.replace(/\D/g, '')
+  if (!digits) {
+    betweenInput.value = String(rhythmStore.betweenSec)
+    return
+  }
+  rhythmStore.setBetweenSeconds(Number(digits))
+  betweenInput.value = String(rhythmStore.betweenSec)
+}
+
 function adjustBetween(delta: number) {
   if (status.value !== 'idle') return
   rhythmStore.adjustBetweenSeconds(delta)
+  betweenInput.value = String(rhythmStore.betweenSec)
   triggerHaptic(settingsStore.haptics, 6)
 }
 
@@ -454,9 +523,10 @@ function beginRunningFromCountdown() {
   segmentBaseMs = 0
   segmentStartMs = Date.now()
   autoPaused.value = false
-  nextBeatAtMs = intervalDurationMs.value
+  lastIntervalSecond = 0
   lastPhaseCycle = 0
   lastPhaseIndex = 0
+  lastPhaseSecond = 0
   restWarned = false
   if (mode.value === 'interval') {
     fireCue('beat')
@@ -474,8 +544,9 @@ function startRestRunning() {
   segmentStartMs = Date.now()
   autoPaused.value = false
   restWarned = false
+  lastRestTickSecond = 0
   startTicker()
-  fireCue('phase')
+  fireCue('rest')
   void acquireScreenWake()
 }
 
@@ -556,7 +627,11 @@ function stop() {
   elapsedMs.value = 0
   countdownElapsedMs.value = 0
   restWarned = false
-  nextBeatAtMs = 0
+  lastIntervalSecond = 0
+  lastPhaseCycle = 0
+  lastPhaseIndex = 0
+  lastPhaseSecond = 0
+  lastRestTickSecond = 0
   lastCountdownDigit = RHYTHM_COUNTDOWN_SEC
   releaseScreenWake()
   syncInputs()
@@ -579,37 +654,47 @@ function onTick() {
   elapsedMs.value = elapsed
 
   if (mode.value === 'interval') {
-    const duration = intervalDurationMs.value
-    if (elapsed >= nextBeatAtMs) {
-      fireCue('beat')
-      let guard = 0
-      while (nextBeatAtMs <= elapsed && guard < 10) {
-        nextBeatAtMs += duration
-        guard += 1
+    const second = Math.floor(elapsed / 1000)
+    const actionMs = rhythmStore.intervalSec * 1000
+    const cycleMs = intervalCycleSec.value * 1000
+    if (cycleMs <= 0) return
+    // 逐秒提示：动作过程内每秒一条短滴答，恢复休息内每秒一条柔和滴答；
+    // 每一箭动作开始用节拍提示音，进入恢复休息用放松提示音。
+    while (lastIntervalSecond < second) {
+      lastIntervalSecond += 1
+      const dueMs = lastIntervalSecond * 1000
+      const positionMs = dueMs % cycleMs
+      if (positionMs === 0) {
+        fireCue('beat')
+      } else if (positionMs === actionMs && rhythmStore.betweenSec > 0) {
+        fireCue('rest')
+      } else {
+        fireCue('tick')
       }
     }
     return
   }
 
   if (mode.value === 'phases') {
-    const timeline = cycleTimeline.value
-    const totalMs = timeline.length ? timeline[timeline.length - 1].endMs : 0
-    if (totalMs <= 0) return
-    const cycle = Math.floor(elapsed / totalMs)
-    const positionMs = elapsed - cycle * totalMs
-    let index = 0
-    for (let i = timeline.length - 1; i >= 0; i -= 1) {
-      if (positionMs >= timeline[i].startMs) {
-        index = i
-        break
+    const position = activePhasePosition.value
+    if (position.cycle !== lastPhaseCycle || position.index !== lastPhaseIndex) {
+      const cycleChanged = position.cycle !== lastPhaseCycle
+      const enteringAction = position.kind === 'action'
+      const firstActionId = actionPhases.value[0]?.id ?? 'draw'
+      lastPhaseCycle = position.cycle
+      lastPhaseIndex = position.index
+      lastPhaseSecond = Math.floor(elapsed / 1000)
+      if (cycleChanged && enteringAction && position.id === firstActionId) {
+        fireCue('beat')
+      } else {
+        fireCue(getRhythmPhaseCue(position.id))
       }
+      return
     }
-    if (cycle !== lastPhaseCycle || index !== lastPhaseIndex) {
-      const stage = timeline[index]
-      const cycleStart = cycle !== lastPhaseCycle && index === 0
-      lastPhaseCycle = cycle
-      lastPhaseIndex = index
-      fireCue(cycleStart ? 'beat' : getRhythmPhaseCue(stage.id))
+    const second = Math.floor(elapsed / 1000)
+    while (lastPhaseSecond < second) {
+      lastPhaseSecond += 1
+      fireCue('tick')
     }
     return
   }
@@ -617,9 +702,14 @@ function onTick() {
   if (mode.value === 'rest') {
     const duration = restDurationMs.value
     const remaining = duration - elapsed
+    const remainingSec = Math.max(0, Math.ceil(remaining / 1000))
     if (!restWarned && remaining <= RHYTHM_REST_WARN_SEC * 1000 && remaining > 0) {
       restWarned = true
+      lastRestTickSecond = remainingSec
       fireCue('warn')
+    } else if (restWarned && remaining > 0 && remainingSec < lastRestTickSecond) {
+      lastRestTickSecond = remainingSec
+      if (remainingSec >= 1) fireCue('tick')
     }
     if (remaining <= 0) {
       elapsedMs.value = duration
@@ -753,11 +843,11 @@ function handleBack() {
                 class="rhythm-preset-chip"
                 :class="{ 'is-active': rhythmStore.phasePresetId === preset.id }"
                 role="button"
-                :aria-label="`${preset.label} ${getRhythmCycleTotalSeconds(preset.seconds, rhythmStore.betweenSec)} 秒`"
+                :aria-label="`${preset.label} 每箭 ${getRhythmLoopCycleTotalSeconds(preset.seconds, rhythmStore.betweenSec)} 秒`"
                 @tap="pickPhasePreset(preset.id)"
               >
                 <text class="rhythm-preset-main num">
-                  {{ getRhythmCycleTotalSeconds(preset.seconds, rhythmStore.betweenSec) }} 秒
+                  {{ getRhythmLoopCycleTotalSeconds(preset.seconds, rhythmStore.betweenSec) }} 秒
                 </text>
                 <text class="rhythm-preset-sub">{{ preset.label }}</text>
               </view>
@@ -780,7 +870,10 @@ function handleBack() {
                 class="rhythm-phase-edit-row"
                 :data-phase="phase.id"
               >
-                <text class="rhythm-phase-edit-name">{{ phase.name }}</text>
+                <view class="rhythm-phase-edit-label">
+                  <text class="rhythm-phase-edit-name">{{ phase.name }}</text>
+                  <text v-if="phase.id === 'prepare'" class="rhythm-phase-edit-tag">首轮</text>
+                </view>
                 <view class="rhythm-phase-edit-ctrl">
                   <view
                     class="rhythm-mini-btn"
@@ -805,37 +898,10 @@ function handleBack() {
 
             <view v-else class="rhythm-phase-preview">
               <view v-for="phase in phaseTimeline" :key="phase.id" class="rhythm-phase-pill">
-                <text class="rhythm-phase-pill-name">{{ phase.name }}</text>
+                <text class="rhythm-phase-pill-name">
+                  {{ phase.name }}{{ phase.id === 'prepare' ? '·首轮' : '' }}
+                </text>
                 <text class="rhythm-phase-pill-sec num">{{ phase.seconds }}s</text>
-              </view>
-            </view>
-
-            <view class="rhythm-between-row">
-              <view class="rhythm-between-copy">
-                <text class="rhythm-between-title">箭间缓和</text>
-                <text class="rhythm-between-note">每箭完成后放松调整，再进入下一箭</text>
-              </view>
-              <view class="rhythm-stepper">
-                <view
-                  class="rhythm-step-btn"
-                  role="button"
-                  aria-label="减少箭间缓和秒数"
-                  @tap="adjustBetween(-1)"
-                >
-                  <text>−</text>
-                </view>
-                <view class="rhythm-step-value rhythm-between-value">
-                  <text class="rhythm-between-num num">{{ rhythmStore.betweenSec }}</text>
-                  <text class="rhythm-step-unit">秒</text>
-                </view>
-                <view
-                  class="rhythm-step-btn"
-                  role="button"
-                  aria-label="增加箭间缓和秒数"
-                  @tap="adjustBetween(1)"
-                >
-                  <text>+</text>
-                </view>
               </view>
             </view>
           </template>
@@ -900,6 +966,43 @@ function handleBack() {
               </view>
             </view>
           </template>
+
+          <view v-if="rhythmStore.mode !== 'rest'" class="rhythm-between-row">
+            <view class="rhythm-between-copy">
+              <text class="rhythm-between-title">恢复休息</text>
+              <text class="rhythm-between-note">每箭动作结束后放松调整，再进行下一箭</text>
+            </view>
+            <view class="rhythm-stepper">
+              <view
+                class="rhythm-step-btn"
+                role="button"
+                aria-label="减少恢复休息秒数"
+                @tap="adjustBetween(-1)"
+              >
+                <text>−</text>
+              </view>
+              <view class="rhythm-step-value rhythm-between-value">
+                <input
+                  class="rhythm-step-input rhythm-between-input num"
+                  type="number"
+                  :value="betweenInput"
+                  :maxlength="2"
+                  @input="onBetweenInput"
+                  @blur="commitBetweenInput"
+                  @confirm="commitBetweenInput"
+                />
+                <text class="rhythm-step-unit">秒</text>
+              </view>
+              <view
+                class="rhythm-step-btn"
+                role="button"
+                aria-label="增加恢复休息秒数"
+                @tap="adjustBetween(1)"
+              >
+                <text>+</text>
+              </view>
+            </view>
+          </view>
         </view>
       </template>
 
@@ -935,6 +1038,24 @@ function handleBack() {
 
         <text class="rhythm-monitor-detail">{{ monitorDetail }}</text>
 
+        <view v-if="showMonitorInterval" class="rhythm-phase-strip rhythm-interval-strip">
+          <view
+            class="rhythm-stage-chip"
+            :class="{ 'is-active': intervalPosition.kind === 'action' }"
+          >
+            <text class="rhythm-stage-name">动作过程</text>
+            <text class="rhythm-stage-sec num">{{ rhythmStore.intervalSec }}s</text>
+          </view>
+          <view
+            v-if="rhythmStore.betweenSec > 0"
+            class="rhythm-stage-chip is-between"
+            :class="{ 'is-active': intervalPosition.kind === 'between' }"
+          >
+            <text class="rhythm-stage-name">恢复休息</text>
+            <text class="rhythm-stage-sec num">{{ rhythmStore.betweenSec }}s</text>
+          </view>
+        </view>
+
         <view v-if="showMonitorPhases" class="rhythm-phase-strip">
           <view
             v-for="stage in cycleTimeline"
@@ -943,10 +1064,13 @@ function handleBack() {
             :class="{
               'is-active': stage.id === highlightStageId,
               'is-between': stage.kind === 'between',
+              'is-skipped': Boolean(stage.firstOnly) && phasePrepareSkipped,
             }"
           >
             <text class="rhythm-stage-name">{{ stage.name }}</text>
-            <text class="rhythm-stage-sec num">{{ stage.seconds }}s</text>
+            <text class="rhythm-stage-sec num">
+              {{ stage.kind === 'prepare' ? '首轮' : stage.seconds + 's' }}
+            </text>
           </view>
         </view>
 
@@ -1273,6 +1397,23 @@ function handleBack() {
   box-sizing: border-box;
 }
 
+.rhythm-phase-edit-label {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+}
+
+.rhythm-phase-edit-tag {
+  flex: 0 0 auto;
+  padding: 1px 3px;
+  border-radius: 4px;
+  background-color: rgba(23, 63, 53, 0.1);
+  color: var(--muted);
+  font-size: 8px;
+  line-height: 1.2;
+}
+
 .rhythm-phase-edit-name {
   flex: 0 0 auto;
   color: var(--ink-2);
@@ -1355,9 +1496,13 @@ function handleBack() {
 .rhythm-between-value {
   justify-content: center;
   gap: 2px;
-  width: 54px;
+  min-width: 54px;
   padding: 0 4px;
   box-sizing: border-box;
+}
+
+.rhythm-between-value .rhythm-between-input {
+  width: 28px;
 }
 
 .rhythm-between-num {
@@ -1584,6 +1729,18 @@ function handleBack() {
 .rhythm-stage-chip.is-between.is-active {
   border-style: solid;
   border-color: rgba(233, 181, 77, 0.48);
+}
+
+.rhythm-stage-chip.is-skipped {
+  opacity: 0.42;
+}
+
+.rhythm-interval-strip {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.rhythm-interval-strip .rhythm-stage-chip.is-between {
+  grid-column: auto;
 }
 
 .rhythm-stage-name {

@@ -7,6 +7,7 @@ import {
   selectRhythmIntervalPreset,
   selectRhythmPhasePreset,
   selectRhythmRestPreset,
+  setRhythmBetweenSeconds,
   setRhythmIntervalSeconds,
   setRhythmMode,
   setRhythmRestSeconds,
@@ -123,6 +124,11 @@ export const useRhythmStore = defineStore('rhythm', {
     adjustPhaseSecond(index: number, delta: number) {
       const current = takeSnapshot(this)
       this.apply(adjustRhythmPhaseSecond(current, index, delta), current)
+    },
+
+    setBetweenSeconds(value: number) {
+      const current = takeSnapshot(this)
+      this.apply(setRhythmBetweenSeconds(current, value), current)
     },
 
     adjustBetweenSeconds(delta: number) {
